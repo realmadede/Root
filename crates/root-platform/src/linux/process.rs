@@ -1,5 +1,5 @@
 use root_core::{
-    error::Result,
+    error::{Result, RootError},
     model::{MemoryMeasurement, ProcessCandidate, ProcessIdentity, ProcessState},
 };
 use std::{fs, os::unix::fs::MetadataExt};
@@ -339,5 +339,113 @@ impl LinuxProcess {
         }
 
         None
+    }
+
+    /// Gracefully sends `SIGTERM` to a verified orphaned user process using Linux `pidfd_open`
+    /// and `pidfd_send_signal`, eliminating PID-reuse race conditions.
+    ///
+    /// Enforces five hard invariants before signaling:
+    /// 1. `pid > 1`, `pid != std::process::id()`, and `expected_uid != 0`.
+    /// 2. Acquires a kernel `pidfd` handle first via `SYS_pidfd_open`.
+    /// 3. Re-inspects `/proc/<pid>` after `pidfd_open` to confirm `real_uid == expected_uid`
+    ///    and `start_time_ticks == expected_start_ticks`.
+    /// 4. Verifies `is_abandoned == true` (`PPID == 1`, `tty_nr == 0`, dev/agent binary signature).
+    /// 5. Sends `SIGTERM` only (never `SIGKILL`) via `SYS_pidfd_send_signal`.
+    pub fn terminate_orphaned_gracefully(
+        &self,
+        pid: u32,
+        expected_uid: u32,
+        expected_start_ticks: u64,
+    ) -> Result<()> {
+        struct OwnedPidFd(i32);
+        impl Drop for OwnedPidFd {
+            fn drop(&mut self) {
+                unsafe {
+                    libc::close(self.0);
+                }
+            }
+        }
+
+        if pid <= 1 {
+            return Err(RootError::PolicyViolation {
+                reason: format!("Refusing to signal system/init PID {}", pid),
+            });
+        }
+        if pid == std::process::id() {
+            return Err(RootError::PolicyViolation {
+                reason: "Refusing to signal Root's own process".into(),
+            });
+        }
+        if expected_uid == 0 {
+            return Err(RootError::PolicyViolation {
+                reason: "Refusing to signal root-owned (UID 0) processes".into(),
+            });
+        }
+
+        // 1. Pin the process instance via pidfd_open before re-verifying identity
+        let raw_fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0u32) };
+        if raw_fd < 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(RootError::Platform(format!(
+                "pidfd_open({}) failed: {}",
+                pid, err
+            )));
+        }
+        let pidfd = OwnedPidFd(raw_fd as i32);
+
+        // 2. Re-inspect /proc/<pid> while pidfd is pinned to rule out pre-open PID reuse
+        let candidate = self.inspect_process(pid)?.ok_or_else(|| {
+            RootError::Platform(format!(
+                "Process {} exited before pidfd verification completed",
+                pid
+            ))
+        })?;
+
+        if candidate.identity.real_uid != expected_uid {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Ownership mismatch for PID {}: real UID {} != invoking UID {}",
+                    pid, candidate.identity.real_uid, expected_uid
+                ),
+            });
+        }
+
+        if candidate.identity.start_time_ticks != expected_start_ticks {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "PID reuse detected for PID {}: observed start ticks {} != expected {}",
+                    pid, candidate.identity.start_time_ticks, expected_start_ticks
+                ),
+            });
+        }
+
+        if !candidate.is_abandoned {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Process {} ('{}') is not a corroborated abandoned dev/agent orphan (PPID={}, TTY={})",
+                    pid, candidate.identity.name, candidate.identity.ppid, candidate.identity.tty_nr
+                ),
+            });
+        }
+
+        // 3. Deliver graceful SIGTERM exclusively through the pinned pidfd
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                pidfd.0,
+                libc::SIGTERM,
+                std::ptr::null::<libc::siginfo_t>(),
+                0u32,
+            )
+        };
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(RootError::Platform(format!(
+                "pidfd_send_signal(PID {}, SIGTERM) failed: {}",
+                pid, err
+            )));
+        }
+
+        Ok(())
     }
 }

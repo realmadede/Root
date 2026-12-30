@@ -207,6 +207,14 @@ pub fn dispatch_command(command: Commands) -> Result<()> {
         } => {
             maintain::run_purge(transaction_id, yes, json)?;
         }
+        Commands::StopOrphan {
+            pid,
+            dry_run,
+            yes,
+            json,
+        } => {
+            maintain::run_stop_orphan(pid, dry_run, yes, json)?;
+        }
     }
 
     Ok(())

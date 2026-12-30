@@ -193,6 +193,25 @@ pub enum Commands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+
+    /// Gracefully stop a corroborated orphaned dev/agent process via Linux pidfd SIGTERM
+    StopOrphan {
+        /// Process ID of an abandoned dev/agent process (PPID=1, TTY=0, invoking UID)
+        #[arg(short, long)]
+        pid: u32,
+
+        /// Preview process identity and orphan verification without sending SIGTERM
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+
+        /// Grant explicit operator confirmation without interactive stdin prompt
+        #[arg(short = 'y', long, default_value_t = false)]
+        yes: bool,
+
+        /// Output result as structured JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone)]

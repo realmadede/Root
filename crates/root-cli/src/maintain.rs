@@ -17,7 +17,9 @@ mod linux_impl {
         AuthorizationRequest, ConsentRecord, FixtureSandbox, GuardianPolicy, QuarantineStore,
         RecoveryJournal, RestorationEngine, TransactionEngine, TransactionState,
     };
-    use root_platform::{AdvisoryLock, EnvironmentProvider, NativeEnvironment};
+    use root_platform::{
+        AdvisoryLock, EnvironmentProvider, LinuxProcess, NativeEnvironment, ProcessProvider,
+    };
     use serde::Serialize;
     use std::{
         fs,
@@ -503,6 +505,118 @@ mod linux_impl {
 
         Ok(())
     }
+
+    #[derive(Debug, Serialize)]
+    struct StopOrphanCliReport {
+        mode: &'static str,
+        pid: u32,
+        process_name: String,
+        uid: u32,
+        ppid: u32,
+        start_time_ticks: u64,
+        signal: &'static str,
+    }
+
+    pub fn run_stop_orphan(pid: u32, dry_run: bool, yes: bool, json_output: bool) -> Result<()> {
+        let env = NativeEnvironment::new();
+        let uid = env.current_uid();
+        if uid == 0 {
+            return Err(RootError::PolicyViolation {
+                reason: "Root refuses to signal processes as UID 0 (root).".into(),
+            });
+        }
+
+        let proc_provider = LinuxProcess::new();
+        let candidate = proc_provider.inspect_process(pid)?.ok_or_else(|| {
+            RootError::Platform(format!("Process {} does not exist or is not readable", pid))
+        })?;
+
+        if candidate.identity.real_uid != uid {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Ownership mismatch for PID {}: process UID {} != invoking UID {}",
+                    pid, candidate.identity.real_uid, uid
+                ),
+            });
+        }
+
+        if !candidate.is_abandoned {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "PID {} ('{}') is not a corroborated abandoned dev/agent orphan (PPID={}, TTY={}); refusing to signal",
+                    pid, candidate.identity.name, candidate.identity.ppid, candidate.identity.tty_nr
+                ),
+            });
+        }
+
+        if dry_run {
+            let report = StopOrphanCliReport {
+                mode: "dry_run",
+                pid,
+                process_name: candidate.identity.name,
+                uid,
+                ppid: candidate.identity.ppid,
+                start_time_ticks: candidate.identity.start_time_ticks,
+                signal: "SIGTERM (via pidfd_send_signal)",
+            };
+            if json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report)
+                        .map_err(|e| RootError::Serialization(e.to_string()))?
+                );
+            } else {
+                println!("Dry-run orphan stop preview (no signal sent):");
+                println!("  PID    : {} ({})", report.pid, report.process_name);
+                println!("  PPID   : {} | UID: {}", report.ppid, report.uid);
+                println!("  Signal : {}", report.signal);
+            }
+            return Ok(());
+        }
+
+        if !yes {
+            let prompt = format!(
+                "Send graceful SIGTERM via pidfd to abandoned orphan PID {} ('{}', PPID={})? Type 'yes' to confirm: ",
+                pid, candidate.identity.name, candidate.identity.ppid
+            );
+            if !prompt_confirmation(&prompt)? {
+                return Err(RootError::PolicyViolation {
+                    reason: "Process stop cancelled by operator (confirmation not granted)".into(),
+                });
+            }
+        }
+
+        proc_provider.terminate_orphaned_gracefully(
+            pid,
+            uid,
+            candidate.identity.start_time_ticks,
+        )?;
+
+        let report = StopOrphanCliReport {
+            mode: "signaled",
+            pid,
+            process_name: candidate.identity.name,
+            uid,
+            ppid: candidate.identity.ppid,
+            start_time_ticks: candidate.identity.start_time_ticks,
+            signal: "SIGTERM (via pidfd_send_signal)",
+        };
+
+        if json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report)
+                    .map_err(|e| RootError::Serialization(e.to_string()))?
+            );
+        } else {
+            println!(
+                "Sent graceful SIGTERM via pidfd to orphaned PID {} ({}).",
+                report.pid, report.process_name
+            );
+        }
+
+        Ok(())
+    }
 }
 
 pub fn run_quarantine(path: PathBuf, dry_run: bool, yes: bool, json_output: bool) -> Result<()> {
@@ -543,6 +657,20 @@ pub fn run_purge(transaction_id: String, yes: bool, json_output: bool) -> Result
         let _ = (transaction_id, yes, json_output);
         Err(RootError::PolicyViolation {
             reason: "Guardian quarantine purge is currently supported only on Linux.".into(),
+        })
+    }
+}
+
+pub fn run_stop_orphan(pid: u32, dry_run: bool, yes: bool, json_output: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux_impl::run_stop_orphan(pid, dry_run, yes, json_output)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, dry_run, yes, json_output);
+        Err(RootError::PolicyViolation {
+            reason: "pidfd orphaned process signaling is supported only on Linux.".into(),
         })
     }
 }

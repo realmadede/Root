@@ -179,7 +179,7 @@ pub fn run_inspect_processes(user_only: bool, json_output: bool) -> Result<()> {
         return Ok(());
     }
 
-    println!("================================================================================");
+    println!("==============================================================================================================");
     println!(" {}", Style::bold("ROOT RUNNING PROCESS INSPECTION"));
     println!(
         " Filter       : {}",
@@ -190,28 +190,47 @@ pub fn run_inspect_processes(user_only: bool, json_output: bool) -> Result<()> {
         }
     );
     println!(" Total Found  : {}", processes.len());
-    println!("================================================================================");
+    println!("==============================================================================================================");
     println!(
-        " {:>7} | {:>7} | {:>6} | {:<22} | {:>9} | {:<16}",
-        "PID", "PPID", "UID", "Process Name", "RSS", "State"
+        " {:>7} | {:>7} | {:>6} | {:<20} | {:>9} | {:>9} | {:>9} | {:<10} | {:<9}",
+        "PID", "PPID", "UID", "Process Name", "RSS", "PSS", "USS", "State", "Orphan"
     );
-    println!("--------+---------+--------+------------------------+-----------+-----------------");
+    println!("--------+---------+--------+----------------------+-----------+-----------+-----------+------------+-----------");
 
     for p in &processes {
         let rss_str = format_bytes(p.memory.rss_bytes);
-        let name_trunc = truncate_middle(&p.identity.name, 22);
+        let pss_str = p
+            .memory
+            .pss_bytes
+            .map(format_bytes)
+            .unwrap_or_else(|| "N/A".to_string());
+        let uss_str = p
+            .memory
+            .uss_bytes
+            .map(format_bytes)
+            .unwrap_or_else(|| "N/A".to_string());
+        let name_trunc = truncate_middle(&p.identity.name, 20);
         let state_str = format!("{:?}", p.state);
+        let orphan_str = if p.is_abandoned { "ABANDONED" } else { "-" };
 
         println!(
-            " {:>7} | {:>7} | {:>6} | {:<22} | {:>9} | {:<16}",
-            p.identity.pid, p.identity.ppid, p.identity.real_uid, name_trunc, rss_str, state_str
+            " {:>7} | {:>7} | {:>6} | {:<20} | {:>9} | {:>9} | {:>9} | {:<10} | {:<9}",
+            p.identity.pid,
+            p.identity.ppid,
+            p.identity.real_uid,
+            name_trunc,
+            rss_str,
+            pss_str,
+            uss_str,
+            state_str,
+            orphan_str
         );
     }
 
-    println!("================================================================================");
-    println!(" Technical Note: PSS/USS granular memory metrics require reading /proc/[pid]/smaps_rollup.");
-    println!(" Reparented processes (PPID 1) are not automatically abandoned without lifecycle corroboration.");
-    println!("================================================================================");
+    println!("==============================================================================================================");
+    println!(" Technical Note: PSS/USS are parsed from /proc/[pid]/smaps_rollup (N/A when unreadable or kernel-restricted).");
+    println!(" Reparented processes (PPID 1) are flagged ABANDONED only with TTY=0 and dev/agent toolchain corroboration.");
+    println!("==============================================================================================================");
 
     Ok(())
 }

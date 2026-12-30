@@ -344,3 +344,57 @@ fn test_system_memory_accounting_invariants() {
     // Swap Free must be <= Swap Total
     assert!(mem.swap_free_bytes <= mem.swap_total_bytes);
 }
+
+#[test]
+fn test_pidfd_orphan_termination_safety_guards() {
+    let proc_provider = LinuxProcess::new();
+    let self_pid = std::process::id();
+    let env = root_platform::LinuxEnvironment::new();
+    let uid = root_platform::EnvironmentProvider::current_uid(&env);
+
+    // 1. Must unconditionally refuse PID 1 (init)
+    assert!(proc_provider
+        .terminate_orphaned_gracefully(1, uid, 1)
+        .is_err());
+
+    // 2. Must unconditionally refuse Root's own PID
+    assert!(proc_provider
+        .terminate_orphaned_gracefully(self_pid, uid, 1)
+        .is_err());
+
+    // 3. Must unconditionally refuse UID 0
+    assert!(proc_provider
+        .terminate_orphaned_gracefully(999_999, 0, 1)
+        .is_err());
+
+    // 4. Spawn a harmless child process (not orphaned: PPID == self_pid) and confirm refusal
+    let mut child = std::process::Command::new("sleep")
+        .arg("5")
+        .spawn()
+        .expect("spawn sleep child");
+    let child_pid = child.id();
+    let inspected = proc_provider
+        .inspect_process(child_pid)
+        .expect("inspect child")
+        .expect("child should exist");
+
+    // Wrong start ticks must be rejected
+    assert!(proc_provider
+        .terminate_orphaned_gracefully(child_pid, uid, inspected.identity.start_time_ticks + 999)
+        .is_err());
+
+    // Exact start ticks on a non-abandoned child must still be rejected
+    let res = proc_provider.terminate_orphaned_gracefully(
+        child_pid,
+        uid,
+        inspected.identity.start_time_ticks,
+    );
+    assert!(
+        res.is_err(),
+        "Non-abandoned child process must never be signaled by terminate_orphaned_gracefully"
+    );
+
+    // Cleanly reap our test child
+    let _ = child.kill();
+    let _ = child.wait();
+}
