@@ -276,7 +276,13 @@ fn populate_resources_container(
                 false,
                 Box::new(move || {
                     let msg = match crate::vault::quarantine_file(&target_path) {
-                        Ok(tx_id) => format!("Quarantined successfully (TX: {})", tx_id),
+                        Ok(tx_id) => {
+                            ctrl_inner
+                                .borrow_mut()
+                                .resources_vm
+                                .remove_artifact_group(&target_path);
+                            format!("Quarantined successfully (TX: {})", tx_id)
+                        }
                         Err(err) => format!("Quarantine blocked: {}", err),
                     };
                     populate_resources_container(
@@ -313,7 +319,13 @@ fn populate_resources_container(
                     let mut blocked = 0usize;
                     for p in &paths {
                         match crate::vault::quarantine_file(p) {
-                            Ok(_) => ok += 1,
+                            Ok(_) => {
+                                ctrl_inner
+                                    .borrow_mut()
+                                    .resources_vm
+                                    .remove_artifact_group(p);
+                                ok += 1;
+                            }
                             Err(_) => blocked += 1,
                         }
                     }

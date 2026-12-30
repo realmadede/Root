@@ -274,7 +274,9 @@ pub fn build_resources_view_interactive(
 
     let rows_rc = Rc::new(RefCell::new(filter_rows));
     let active_query = Rc::new(RefCell::new(String::new()));
-    let active_cat_idx = Rc::new(RefCell::new(0u32));
+    let default_cat = if reclaimable_count > 0 { 4u32 } else { 0u32 };
+    category_dropdown.set_selected(default_cat);
+    let active_cat_idx = Rc::new(RefCell::new(default_cat));
 
     let update_visibility = {
         let rows = rows_rc.clone();
@@ -302,6 +304,9 @@ pub fn build_resources_view_interactive(
             }
         }
     };
+
+    // Apply initial filter (defaults to Reclaimable Only when cleanable items exist)
+    update_visibility();
 
     {
         let query_rc = active_query.clone();

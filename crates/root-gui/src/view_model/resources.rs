@@ -229,6 +229,15 @@ impl ResourcesViewModel {
         self.all_items.len()
     }
 
+    /// Removes a quarantined artifact group and its child items from the in-memory scan
+    /// results so stale entries disappear immediately after Quarantine succeeds.
+    pub fn remove_artifact_group(&mut self, root_path: &std::path::Path) {
+        self.artifact_groups.retain(|g| g.root_path != root_path);
+        self.all_items
+            .retain(|item| item.path != root_path && !item.path.starts_with(root_path));
+        self.apply_filter_and_sort();
+    }
+
     /// Total byte size of all items currently displayed in the filtered list.
     pub fn total_filtered_bytes(&self) -> u64 {
         self.filtered_items
