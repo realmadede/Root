@@ -448,4 +448,149 @@ impl LinuxProcess {
 
         Ok(())
     }
+
+    /// Returns true if `comm` matches a critical desktop session, compositor, shell,
+    /// or system service that must never be stopped from the GUI.
+    pub fn is_critical_session_process(comm: &str) -> bool {
+        let lower = comm.to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "init"
+                | "systemd"
+                | "kthreadd"
+                | "gnome-shell"
+                | "gnome-session"
+                | "gnome-session-b"
+                | "gdm"
+                | "gdm-wayland-ses"
+                | "gdm-x-session"
+                | "xorg"
+                | "xwayland"
+                | "mutter"
+                | "kwin_wayland"
+                | "kwin_x11"
+                | "sway"
+                | "hyprland"
+                | "dbus-daemon"
+                | "dbus-broker"
+                | "pipewire"
+                | "pipewire-pulse"
+                | "wireplumber"
+                | "pulseaudio"
+                | "login"
+                | "sshd"
+                | "sudo"
+                | "su"
+                | "pkexec"
+                | "bash"
+                | "zsh"
+                | "fish"
+                | "sh"
+                | "dash"
+                | "root"
+                | "root-gui"
+        )
+    }
+
+    /// Gracefully stops an explicitly user-selected, user-owned process via Linux
+    /// `pidfd_open` + `pidfd_send_signal(SIGTERM)` to reclaim its anonymous RAM (USS).
+    ///
+    /// Safety invariants:
+    /// 1. Refuses `pid <= 1`, own PID, UID 0, ownership mismatch, or reused PIDs.
+    /// 2. Refuses critical desktop/session/shell processes (`is_critical_session_process`).
+    /// 3. Sends graceful `SIGTERM` only (never `SIGKILL`).
+    pub fn stop_user_process_gracefully(
+        &self,
+        pid: u32,
+        expected_uid: u32,
+        expected_start_ticks: u64,
+    ) -> Result<()> {
+        struct OwnedPidFd(i32);
+        impl Drop for OwnedPidFd {
+            fn drop(&mut self) {
+                unsafe {
+                    libc::close(self.0);
+                }
+            }
+        }
+
+        if pid <= 1 {
+            return Err(RootError::PolicyViolation {
+                reason: format!("Refusing to signal system/init PID {}", pid),
+            });
+        }
+        if pid == std::process::id() {
+            return Err(RootError::PolicyViolation {
+                reason: "Refusing to signal Root's own process".into(),
+            });
+        }
+        if expected_uid == 0 {
+            return Err(RootError::PolicyViolation {
+                reason: "Refusing to signal root-owned (UID 0) processes".into(),
+            });
+        }
+
+        let raw_fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0u32) };
+        if raw_fd < 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(RootError::Platform(format!(
+                "pidfd_open({}) failed: {}",
+                pid, err
+            )));
+        }
+        let pidfd = OwnedPidFd(raw_fd as i32);
+
+        let candidate = self.inspect_process(pid)?.ok_or_else(|| {
+            RootError::Platform(format!(
+                "Process {} exited before pidfd verification completed",
+                pid
+            ))
+        })?;
+
+        if candidate.identity.real_uid != expected_uid {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Ownership mismatch for PID {}: real UID {} != invoking UID {}",
+                    pid, candidate.identity.real_uid, expected_uid
+                ),
+            });
+        }
+
+        if candidate.identity.start_time_ticks != expected_start_ticks {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "PID reuse detected for PID {}: observed start ticks {} != expected {}",
+                    pid, candidate.identity.start_time_ticks, expected_start_ticks
+                ),
+            });
+        }
+
+        if Self::is_critical_session_process(&candidate.identity.name) {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Refusing to stop critical desktop/session process '{}'",
+                    candidate.identity.name
+                ),
+            });
+        }
+
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                pidfd.0,
+                libc::SIGTERM,
+                std::ptr::null::<libc::siginfo_t>(),
+                0u32,
+            )
+        };
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(RootError::Platform(format!(
+                "pidfd_send_signal(PID {}, SIGTERM) failed: {}",
+                pid, err
+            )));
+        }
+
+        Ok(())
+    }
 }

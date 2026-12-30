@@ -11,6 +11,8 @@ struct PersistedSettings {
     max_entries_limit: usize,
     traversal_timeout_seconds: u64,
     notifications_enabled: bool,
+    #[serde(default)]
+    custom_scan_folders: Vec<PathBuf>,
 }
 
 /// Application settings view-model.
@@ -30,6 +32,10 @@ pub struct SettingsViewModel {
     pub telemetry_free_enforced: bool,
     pub zero_ai_dependencies_enforced: bool,
     pub unprivileged_user_enforced: bool,
+
+    // Custom Scan Folders (included in Quick Scan)
+    #[serde(default)]
+    pub custom_scan_folders: Vec<PathBuf>,
 
     // Notifications
     pub notifications_enabled: bool,
@@ -62,6 +68,8 @@ impl SettingsViewModel {
             telemetry_free_enforced: true,
             zero_ai_dependencies_enforced: true,
             unprivileged_user_enforced: true,
+
+            custom_scan_folders: Vec::new(),
 
             notifications_enabled: true,
             notification_service_available: true,
@@ -107,6 +115,21 @@ impl SettingsViewModel {
         self.notifications_enabled = enabled;
     }
 
+    /// Adds a user-chosen folder to Quick Scan (deduplicated).
+    pub fn add_custom_folder(&mut self, path: PathBuf) -> bool {
+        if !self.custom_scan_folders.contains(&path) {
+            self.custom_scan_folders.push(path);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Removes a user-chosen folder from Quick Scan.
+    pub fn remove_custom_folder(&mut self, path: &PathBuf) {
+        self.custom_scan_folders.retain(|p| p != path);
+    }
+
     /// Resolves `$XDG_CONFIG_HOME/root/settings.json` (falling back to `$HOME/.config/root/settings.json`).
     pub fn settings_file_path() -> PathBuf {
         let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -134,6 +157,7 @@ impl SettingsViewModel {
             persisted.traversal_timeout_seconds,
         );
         self.notifications_enabled = persisted.notifications_enabled;
+        self.custom_scan_folders = persisted.custom_scan_folders;
     }
 
     /// Saves current user preferences to `$XDG_CONFIG_HOME/root/settings.json` with mode `0o600`.
@@ -148,6 +172,7 @@ impl SettingsViewModel {
             max_entries_limit: self.max_entries_limit,
             traversal_timeout_seconds: self.traversal_timeout_seconds,
             notifications_enabled: self.notifications_enabled,
+            custom_scan_folders: self.custom_scan_folders.clone(),
         };
         let json = serde_json::to_string_pretty(&persisted).map_err(|e| e.to_string())?;
         fs::write(&path, json).map_err(|e| e.to_string())?;

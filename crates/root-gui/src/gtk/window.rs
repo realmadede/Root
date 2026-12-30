@@ -474,6 +474,16 @@ fn populate_processes_container(
     let toast_stop = toast_overlay.clone();
     let win_stop = window.clone();
 
+    let ctrl_user = controller.clone();
+    let box_user = container.clone();
+    let toast_user = toast_overlay.clone();
+    let win_user = window.clone();
+
+    let ctrl_all = controller.clone();
+    let box_all = container.clone();
+    let toast_all = toast_overlay.clone();
+    let win_all = window.clone();
+
     let callbacks = ProcessesCallbacks {
         on_stop_orphan: Rc::new(move |pid, name, uid, start_ticks| {
             let ctrl_i = ctrl_stop.clone();
@@ -488,24 +498,113 @@ fn populate_processes_container(
                 &win_stop,
                 "Stop Orphaned Process?",
                 &body,
-                "Send SIGTERM",
+                "Stop",
                 true,
                 Box::new(move || {
                     #[cfg(target_os = "linux")]
                     let msg = {
                         let proc_provider = root_platform::LinuxProcess::new();
                         match proc_provider.terminate_orphaned_gracefully(pid, uid, start_ticks) {
-                            Ok(()) => format!("Sent graceful SIGTERM to PID {} ({})", pid, name),
-                            Err(e) => format!("Stop orphan refused: {}", e),
+                            Ok(()) => format!("Stopped PID {} ({})", pid, name),
+                            Err(e) => format!("Stop refused: {}", e),
                         }
                     };
                     #[cfg(not(target_os = "linux"))]
                     let msg = {
                         let _ = (pid, name, uid, start_ticks);
-                        "pidfd orphan termination is supported only on Linux".to_string()
+                        "pidfd termination is supported only on Linux".to_string()
                     };
 
-                    ctrl_i.borrow_mut().processes_vm.refresh();
+                    ctrl_i.borrow_mut().refresh_all();
+                    populate_processes_container(&box_i, &ctrl_i, &toast_i, &win_i);
+                    toast_i.add_toast(adw::Toast::new(&msg));
+                }),
+            );
+        }),
+        on_stop_process: Rc::new(move |pid, name, uid, start_ticks, uss_bytes| {
+            let ctrl_i = ctrl_user.clone();
+            let box_i = box_user.clone();
+            let toast_i = toast_user.clone();
+            let win_i = win_user.clone();
+            let body = format!(
+                "Send graceful SIGTERM to '{}' (PID {})? Stopping this process frees ~{} of RAM.",
+                name,
+                pid,
+                crate::model::presentation::format_bytes_tabular(uss_bytes)
+            );
+            present_confirm_dialog(
+                &win_user,
+                "Stop Process?",
+                &body,
+                "Stop",
+                true,
+                Box::new(move || {
+                    #[cfg(target_os = "linux")]
+                    let msg = {
+                        let proc_provider = root_platform::LinuxProcess::new();
+                        match proc_provider.stop_user_process_gracefully(pid, uid, start_ticks) {
+                            Ok(()) => format!("Stopped PID {} ({})", pid, name),
+                            Err(e) => format!("Stop refused: {}", e),
+                        }
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let msg = {
+                        let _ = (pid, name, uid, start_ticks, uss_bytes);
+                        "pidfd termination is supported only on Linux".to_string()
+                    };
+
+                    ctrl_i.borrow_mut().refresh_all();
+                    populate_processes_container(&box_i, &ctrl_i, &toast_i, &win_i);
+                    toast_i.add_toast(adw::Toast::new(&msg));
+                }),
+            );
+        }),
+        on_stop_all_orphans: Rc::new(move |orphans| {
+            let ctrl_i = ctrl_all.clone();
+            let box_i = box_all.clone();
+            let toast_i = toast_all.clone();
+            let win_i = win_all.clone();
+            let total_ram: u64 = orphans.iter().map(|o| o.4).sum();
+            let body = format!(
+                "Send graceful SIGTERM to {} abandoned orphan process(es)? Guaranteed to free ~{} of RAM.",
+                orphans.len(),
+                crate::model::presentation::format_bytes_tabular(total_ram)
+            );
+            present_confirm_dialog(
+                &win_all,
+                "Stop All Orphaned Processes?",
+                &body,
+                "Stop All",
+                true,
+                Box::new(move || {
+                    #[cfg(target_os = "linux")]
+                    let msg = {
+                        let proc_provider = root_platform::LinuxProcess::new();
+                        let mut stopped = 0usize;
+                        let mut refused = 0usize;
+                        for (pid, _name, uid, start_ticks, _uss) in &orphans {
+                            match proc_provider.terminate_orphaned_gracefully(
+                                *pid,
+                                *uid,
+                                *start_ticks,
+                            ) {
+                                Ok(()) => stopped += 1,
+                                Err(_) => refused += 1,
+                            }
+                        }
+                        if refused == 0 {
+                            format!("Stopped {} orphan process(es)", stopped)
+                        } else {
+                            format!("Stopped {} orphan(s) ({} skipped)", stopped, refused)
+                        }
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let msg = {
+                        let _ = orphans;
+                        "pidfd termination is supported only on Linux".to_string()
+                    };
+
+                    ctrl_i.borrow_mut().refresh_all();
                     populate_processes_container(&box_i, &ctrl_i, &toast_i, &win_i);
                     toast_i.add_toast(adw::Toast::new(&msg));
                 }),
@@ -670,6 +769,16 @@ fn populate_settings_container(
     let toast_budget = toast_overlay.clone();
     let win_budget = window.clone();
 
+    let ctrl_add_folder = controller.clone();
+    let box_add_folder = container.clone();
+    let toast_add_folder = toast_overlay.clone();
+    let win_add_folder = window.clone();
+
+    let ctrl_rm_folder = controller.clone();
+    let box_rm_folder = container.clone();
+    let toast_rm_folder = toast_overlay.clone();
+    let win_rm_folder = window.clone();
+
     let win_about = window.clone();
     let vm_about = vm_snapshot.clone();
 
@@ -701,12 +810,61 @@ fn populate_settings_container(
             populate_settings_container(&box_budget, &ctrl_budget, &toast_budget, &win_budget);
             let msg = match save_res {
                 Ok(()) => format!(
-                    "Audit profile saved (depth {}, max {} entries, {}s)",
+                    "Scan profile saved (depth {}, max {} entries, {}s)",
                     depth, entries, timeout
                 ),
-                Err(e) => format!("Cannot save audit profile: {}", e),
+                Err(e) => format!("Cannot save scan profile: {}", e),
             };
             toast_budget.add_toast(adw::Toast::new(&msg));
+        }),
+        on_add_custom_folder: Rc::new(move || {
+            let chooser = gtk4::FileChooserNative::new(
+                Some("Add Custom Folder to Quick Scan"),
+                Some(&win_add_folder),
+                gtk4::FileChooserAction::SelectFolder,
+                Some("Add"),
+                Some("Cancel"),
+            );
+            let ctrl_i = ctrl_add_folder.clone();
+            let box_i = box_add_folder.clone();
+            let toast_i = toast_add_folder.clone();
+            let win_i = win_add_folder.clone();
+            chooser.connect_response(move |dialog, response| {
+                if response == gtk4::ResponseType::Accept {
+                    if let Some(file) = dialog.file() {
+                        if let Some(path) = file.path() {
+                            let added = {
+                                let mut ctrl = ctrl_i.borrow_mut();
+                                let ok = ctrl.settings_vm.add_custom_folder(path.clone());
+                                let _ = ctrl.settings_vm.save_to_disk();
+                                ok
+                            };
+                            populate_settings_container(&box_i, &ctrl_i, &toast_i, &win_i);
+                            let msg = if added {
+                                format!("Added '{}' to Quick Scan", path.display())
+                            } else {
+                                "Folder is already in Quick Scan".to_string()
+                            };
+                            toast_i.add_toast(adw::Toast::new(&msg));
+                        }
+                    }
+                }
+            });
+            chooser.show();
+        }),
+        on_remove_custom_folder: Rc::new(move |path| {
+            {
+                let mut ctrl = ctrl_rm_folder.borrow_mut();
+                ctrl.settings_vm.remove_custom_folder(&path);
+                let _ = ctrl.settings_vm.save_to_disk();
+            }
+            populate_settings_container(
+                &box_rm_folder,
+                &ctrl_rm_folder,
+                &toast_rm_folder,
+                &win_rm_folder,
+            );
+            toast_rm_folder.add_toast(adw::Toast::new("Removed custom scan folder"));
         }),
         on_show_about: Rc::new(move || {
             let mut builder = gtk4::AboutDialog::builder()

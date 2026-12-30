@@ -81,13 +81,28 @@ impl RootAppController {
         self.start_multi_scan(vec![target_path])
     }
 
-    /// Triggers a one-click audit across all detected AI coding agent and developer package-cache
-    /// roots under the user's home directory.
+    /// Triggers a one-click audit across all detected AI coding agent, ML model,
+    /// developer package-cache, user-defined custom folders, and `~/.config/root/rules.d/` roots.
     pub fn start_default_audit(&mut self) -> Result<u64, String> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or_else(|| "HOME environment variable is not set".to_string())?;
-        let roots = root_core::default_audit_roots(&home);
+        let mut roots = root_core::default_audit_roots(&home);
+        for custom in &self.settings_vm.custom_scan_folders {
+            if custom.exists() && !roots.contains(custom) {
+                roots.push(custom.clone());
+            }
+        }
+        let user_rules = root_core::discovery::load_user_rules_from_dir(
+            &root_core::discovery::default_user_rules_dir(),
+        );
+        for spec in &user_rules {
+            if let Some(resolved) = root_core::discovery::resolve_custom_rule_path(spec, &home) {
+                if !roots.contains(&resolved) {
+                    roots.push(resolved);
+                }
+            }
+        }
         if roots.is_empty() {
             return Err(
                 "No default agent or package-cache directories found under HOME".to_string(),

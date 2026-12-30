@@ -102,6 +102,8 @@ pub fn build_resources_view_interactive(
         "Package Caches",
         "Build Trees",
         "Reclaimable Only",
+        "Large (>= 50 MiB)",
+        "Empty Folders",
         "Strictly Protected",
     ]);
 
@@ -173,6 +175,7 @@ pub fn build_resources_view_interactive(
         category: ResourceCategory,
         tier: ProtectionTier,
         is_quarantinable: bool,
+        size_bytes: u64,
     }
 
     let mut filter_rows = Vec::new();
@@ -261,6 +264,7 @@ pub fn build_resources_view_interactive(
             category: group.category,
             tier: group.protection_tier,
             is_quarantinable: group.is_quarantinable,
+            size_bytes: sz_bytes,
         });
 
         list_group.add(&expander);
@@ -289,7 +293,9 @@ pub fn build_resources_view_interactive(
                     2 => item.category == ResourceCategory::PackageCache,
                     3 => item.category == ResourceCategory::BuildArtifact,
                     4 => item.is_quarantinable,
-                    5 => item.tier == ProtectionTier::StrictlyProtected,
+                    5 => item.size_bytes >= 50 * 1024 * 1024,
+                    6 => item.size_bytes == 0,
+                    7 => item.tier == ProtectionTier::StrictlyProtected,
                     _ => true,
                 };
                 item.row.set_visible(matches_query && matches_cat);

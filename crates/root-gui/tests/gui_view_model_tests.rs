@@ -749,6 +749,8 @@ fn test_26_native_gtk_component_construction_and_navigation() {
         Some(root_gui::gtk::views::SettingsCallbacks {
             on_theme_changed: std::rc::Rc::new(|_| {}),
             on_budget_changed: std::rc::Rc::new(|_, _, _| {}),
+            on_add_custom_folder: std::rc::Rc::new(|| {}),
+            on_remove_custom_folder: std::rc::Rc::new(|_| {}),
             on_show_about: std::rc::Rc::new(|| {}),
         }),
     );

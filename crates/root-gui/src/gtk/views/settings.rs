@@ -6,8 +6,12 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 #[cfg(feature = "gtk")]
+use crate::model::presentation::{escape_markup, format_path_middle};
+#[cfg(feature = "gtk")]
 use crate::model::state::ThemePreference;
 use crate::view_model::SettingsViewModel;
+#[cfg(feature = "gtk")]
+use std::path::PathBuf;
 #[cfg(feature = "gtk")]
 use std::rc::Rc;
 
@@ -15,6 +19,8 @@ use std::rc::Rc;
 pub struct SettingsCallbacks {
     pub on_theme_changed: Rc<dyn Fn(ThemePreference)>,
     pub on_budget_changed: Rc<dyn Fn(usize, usize, u64)>,
+    pub on_add_custom_folder: Rc<dyn Fn()>,
+    pub on_remove_custom_folder: Rc<dyn Fn(PathBuf)>,
     pub on_show_about: Rc<dyn Fn()>,
 }
 
@@ -115,7 +121,37 @@ pub fn build_settings_view_interactive(
     scan_group.add(&profile_row);
     page.add(&scan_group);
 
-    // 3. About Root (Single Activatable Row -> Native AboutWindow)
+    // 3. Custom Scan Folders (included in Quick Scan)
+    let custom_group = adw::PreferencesGroup::new();
+    custom_group.set_title("Custom Scan Folders");
+
+    let add_row = adw::ActionRow::new();
+    add_row.set_title("Quick Scan Folders");
+    if let Some(ref cb) = callbacks {
+        let add_btn = gtk4::Button::with_label("Add Folder...");
+        add_btn.set_valign(gtk4::Align::Center);
+        let on_add = cb.on_add_custom_folder.clone();
+        add_btn.connect_clicked(move |_| on_add());
+        add_row.add_suffix(&add_btn);
+    }
+    custom_group.add(&add_row);
+
+    for folder in &vm.custom_scan_folders {
+        let f_row = adw::ActionRow::new();
+        f_row.set_title(&escape_markup(&format_path_middle(folder, 54)));
+        if let Some(ref cb) = callbacks {
+            let rm_btn = gtk4::Button::with_label("Remove");
+            rm_btn.set_valign(gtk4::Align::Center);
+            let on_rm = cb.on_remove_custom_folder.clone();
+            let path_c = folder.clone();
+            rm_btn.connect_clicked(move |_| on_rm(path_c.clone()));
+            f_row.add_suffix(&rm_btn);
+        }
+        custom_group.add(&f_row);
+    }
+    page.add(&custom_group);
+
+    // 4. About Root (Single Activatable Row -> Native AboutDialog)
     let about_group = adw::PreferencesGroup::new();
     let about_row = adw::ActionRow::new();
     about_row.set_title("About Root");
