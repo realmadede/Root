@@ -69,9 +69,20 @@ pub enum WorkerMessage {
 pub struct InspectionWorker;
 
 impl InspectionWorker {
-    /// Spawns an asynchronous background scan thread with cancellation and stale-result fencing.
+    /// Spawns an asynchronous background scan thread for a single directory.
     pub fn spawn_scan(
         target_path: PathBuf,
+        generation: u64,
+        token: CancellationToken,
+        sender: Sender<WorkerMessage>,
+    ) -> JoinHandle<()> {
+        Self::spawn_multi_scan(vec![target_path], generation, token, sender)
+    }
+
+    /// Spawns an asynchronous background audit across one or more target roots with
+    /// incremental `ScanProgress` updates, cancellation, and stale-result fencing.
+    pub fn spawn_multi_scan(
+        target_paths: Vec<PathBuf>,
         generation: u64,
         token: CancellationToken,
         sender: Sender<WorkerMessage>,
@@ -84,10 +95,12 @@ impl InspectionWorker {
                 return;
             }
 
-            if !target_path.exists() {
+            let existing_roots: Vec<PathBuf> =
+                target_paths.into_iter().filter(|p| p.exists()).collect();
+            if existing_roots.is_empty() {
                 let _ = sender.send(WorkerMessage::ScanFailed {
                     generation,
-                    error: format!("Target path does not exist: {}", target_path.display()),
+                    error: "No target paths exist to scan".to_string(),
                 });
                 return;
             }
@@ -127,48 +140,74 @@ impl InspectionWorker {
                 timeout: Some(std::time::Duration::from_secs(60)),
             };
 
-            let outcome = match fs.traverse(&target_path, &traversal_options) {
-                Ok(out) => out,
-                Err(e) => {
-                    let _ = sender.send(WorkerMessage::ScanFailed {
-                        generation,
-                        error: e.to_string(),
-                    });
+            let mut all_entries = Vec::new();
+            let mut total_skipped = 0u64;
+            let mut all_complete = true;
+            let mut first_incomplete_reason = None;
+
+            for root in &existing_roots {
+                if token.is_cancelled() {
+                    let _ = sender.send(WorkerMessage::ScanCancelled { generation });
                     return;
                 }
-            };
+                let _ = sender.send(WorkerMessage::ScanProgress {
+                    generation,
+                    entries_examined: all_entries.len(),
+                    current_path: root.display().to_string(),
+                });
+
+                match fs.traverse(root, &traversal_options) {
+                    Ok(outcome) => {
+                        total_skipped += outcome.metrics.skipped_count;
+                        if !outcome.metrics.is_complete {
+                            all_complete = false;
+                            if first_incomplete_reason.is_none() {
+                                first_incomplete_reason = outcome.metrics.incomplete_reason;
+                            }
+                        }
+                        for (idx, entry) in outcome.entries.into_iter().enumerate() {
+                            if idx % 500 == 0 {
+                                if token.is_cancelled() {
+                                    let _ =
+                                        sender.send(WorkerMessage::ScanCancelled { generation });
+                                    return;
+                                }
+                                let _ = sender.send(WorkerMessage::ScanProgress {
+                                    generation,
+                                    entries_examined: all_entries.len(),
+                                    current_path: entry.path.to_string_lossy().to_string(),
+                                });
+                            }
+                            all_entries.push((entry.path, entry.metadata, entry.dev, entry.ino));
+                        }
+                    }
+                    Err(e) => {
+                        if existing_roots.len() == 1 {
+                            let _ = sender.send(WorkerMessage::ScanFailed {
+                                generation,
+                                error: e.to_string(),
+                            });
+                            return;
+                        }
+                    }
+                }
+            }
 
             if token.is_cancelled() {
                 let _ = sender.send(WorkerMessage::ScanCancelled { generation });
                 return;
             }
 
-            let mut all_entries = Vec::with_capacity(outcome.entries.len());
-            for (idx, entry) in outcome.entries.into_iter().enumerate() {
-                if idx % 500 == 0 {
-                    if token.is_cancelled() {
-                        let _ = sender.send(WorkerMessage::ScanCancelled { generation });
-                        return;
-                    }
-                    let _ = sender.send(WorkerMessage::ScanProgress {
-                        generation,
-                        entries_examined: idx,
-                        current_path: entry.path.to_string_lossy().to_string(),
-                    });
-                }
-                all_entries.push((entry.path, entry.metadata, entry.dev, entry.ino));
-            }
-
             let filter = DiscoveryFilter::default();
             let ctx = DiscoveryContext {
-                root_paths: vec![target_path],
+                root_paths: existing_roots,
                 filter: &filter,
                 current_uid,
                 active_processes: &active_processes,
                 capabilities,
-                skipped_count: outcome.metrics.skipped_count,
-                is_complete: outcome.metrics.is_complete,
-                incomplete_reason: outcome.metrics.incomplete_reason,
+                skipped_count: total_skipped,
+                is_complete: all_complete,
+                incomplete_reason: first_incomplete_reason,
             };
 
             match DiscoveryEngine::evaluate_findings(

@@ -10,10 +10,10 @@ pub mod fixtures;
 pub mod model;
 
 pub use discovery::{
-    DiscoveryContext, DiscoveryEngine, DiscoveryFilter, DiscoveryFinding, DiscoveryReport,
-    DiscoveryRule, DiscoverySummary, DiscoveryTargetId, GitSafetyCache, GitWorktreeStatus,
-    LifecycleAssessment, LifecycleState, ProcessAttribution, ResourceClassifier, RuleRegistry,
-    TargetKind,
+    default_audit_roots, derive_artifact_root, ArtifactGroup, DiscoveryContext, DiscoveryEngine,
+    DiscoveryFilter, DiscoveryFinding, DiscoveryReport, DiscoveryRule, DiscoverySummary,
+    DiscoveryTargetId, GitSafetyCache, GitWorktreeStatus, LifecycleAssessment, LifecycleState,
+    ProcessAttribution, ResourceClassifier, RuleRegistry, TargetKind,
 };
 pub use error::{Result, RootError};
 #[cfg(any(test, feature = "fixtures"))]

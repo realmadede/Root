@@ -3,31 +3,25 @@ use serde::{Deserialize, Serialize};
 /// Supported top-level navigation destinations in Root's native interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NavigationItem {
-    /// System health, memory, PSI pressure, and storage overview.
+    /// System health, memory, disk gauges, and storage breakdown overview.
     Overview,
-    /// Bounded resource explorer with category filtering and sorting.
+    /// Grouped artifact audit and cleanup explorer (AI agents, package caches, build trees).
     Resources,
-    /// AI coding agent and developer toolchain footprint discovery.
-    Agents,
-    /// Unprivileged process inspection and attribution.
+    /// Dedicated Quarantine Vault for conflict-aware Undo and verified Purge.
+    Vault,
+    /// Live runtime inspector combining Processes (with Stop Orphan) and Mode C Activity.
     Processes,
-    /// Mode C real-time live event monitoring.
-    Activity,
-    /// Mode B scheduled inspections and systemd user timers.
-    Schedule,
-    /// Application settings, inspection budgets, and privacy controls.
+    /// Application preferences, persisted theme, and Mode B scheduled inspections.
     Settings,
 }
 
 impl NavigationItem {
-    /// Returns all available navigation items in standard tab order.
-    pub const ALL: [NavigationItem; 7] = [
+    /// Returns all available navigation items in standard 5-tab order.
+    pub const ALL: [NavigationItem; 5] = [
         NavigationItem::Overview,
         NavigationItem::Resources,
-        NavigationItem::Agents,
+        NavigationItem::Vault,
         NavigationItem::Processes,
-        NavigationItem::Activity,
-        NavigationItem::Schedule,
         NavigationItem::Settings,
     ];
 
@@ -35,25 +29,21 @@ impl NavigationItem {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Overview => "Overview",
-            Self::Resources => "Resources",
-            Self::Agents => "Agents",
-            Self::Processes => "Processes",
-            Self::Activity => "Activity",
-            Self::Schedule => "Schedule",
-            Self::Settings => "Settings",
+            Self::Resources => "Audit & Cleanup",
+            Self::Vault => "Quarantine Vault",
+            Self::Processes => "Processes & Live",
+            Self::Settings => "Settings & Schedule",
         }
     }
 
     /// Returns the descriptive subtitle for this view in the content header.
     pub fn subtitle(&self) -> &'static str {
         match self {
-            Self::Overview => "System Telemetry & Workstation Health",
-            Self::Resources => "Filesystem Resource Explorer",
-            Self::Agents => "Detected Coding Agents & Toolchains",
-            Self::Processes => "Unprivileged Workstation Process Survey",
-            Self::Activity => "Live Event Monitoring (Mode C)",
-            Self::Schedule => "Periodic Inspection Timers (Mode B)",
-            Self::Settings => "Application Preferences & Security Invariants",
+            Self::Overview => "Disk, Memory & Agent Footprint Command Center",
+            Self::Resources => "Grouped Agent Scratchpads, Package Caches & Build Trees",
+            Self::Vault => "Reversible Quarantine Staging, Undo & Vault Purge",
+            Self::Processes => "Workstation Processes (PSS/USS, Stop Orphan) & Live Mode C",
+            Self::Settings => "Theme Preferences, Mode B Timers & Guardian Invariants",
         }
     }
 
@@ -62,10 +52,8 @@ impl NavigationItem {
         match self {
             Self::Overview => "view-dashboard-symbolic",
             Self::Resources => "drive-harddisk-symbolic",
-            Self::Agents => "system-run-symbolic",
-            Self::Processes => "application-x-executable-symbolic",
-            Self::Activity => "utilities-system-monitor-symbolic",
-            Self::Schedule => "alarm-symbolic",
+            Self::Vault => "user-trash-symbolic",
+            Self::Processes => "utilities-system-monitor-symbolic",
             Self::Settings => "emblem-system-symbolic",
         }
     }
@@ -75,10 +63,8 @@ impl NavigationItem {
         match self {
             Self::Overview => "overview",
             Self::Resources => "resources",
-            Self::Agents => "agents",
+            Self::Vault => "vault",
             Self::Processes => "processes",
-            Self::Activity => "activity",
-            Self::Schedule => "schedule",
             Self::Settings => "settings",
         }
     }
@@ -88,11 +74,9 @@ impl NavigationItem {
         match self {
             Self::Overview => "<Control>1",
             Self::Resources => "<Control>2",
-            Self::Agents => "<Control>3",
+            Self::Vault => "<Control>3",
             Self::Processes => "<Control>4",
-            Self::Activity => "<Control>5",
-            Self::Schedule => "<Control>6",
-            Self::Settings => "<Control>7",
+            Self::Settings => "<Control>5",
         }
     }
 
@@ -101,11 +85,9 @@ impl NavigationItem {
         match self {
             Self::Overview => 0,
             Self::Resources => 1,
-            Self::Agents => 2,
+            Self::Vault => 2,
             Self::Processes => 3,
-            Self::Activity => 4,
-            Self::Schedule => 5,
-            Self::Settings => 6,
+            Self::Settings => 4,
         }
     }
 
@@ -113,12 +95,10 @@ impl NavigationItem {
     pub fn from_page_id(id: &str) -> Option<Self> {
         match id {
             "overview" => Some(Self::Overview),
-            "resources" => Some(Self::Resources),
-            "agents" => Some(Self::Agents),
-            "processes" => Some(Self::Processes),
-            "activity" => Some(Self::Activity),
-            "schedule" => Some(Self::Schedule),
-            "settings" => Some(Self::Settings),
+            "resources" | "agents" => Some(Self::Resources),
+            "vault" => Some(Self::Vault),
+            "processes" | "activity" => Some(Self::Processes),
+            "settings" | "schedule" => Some(Self::Settings),
             _ => None,
         }
     }

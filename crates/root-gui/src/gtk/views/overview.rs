@@ -5,8 +5,18 @@ use libadwaita as adw;
 #[cfg(feature = "gtk")]
 use libadwaita::prelude::*;
 
-use crate::model::presentation::{escape_markup, format_bytes_tabular};
+use crate::model::presentation::{escape_markup, format_bytes_tabular, format_path_middle};
 use crate::view_model::OverviewViewModel;
+#[cfg(feature = "gtk")]
+use root_core::discovery::{ArtifactGroup, TargetKind};
+#[cfg(feature = "gtk")]
+use std::rc::Rc;
+
+#[cfg(feature = "gtk")]
+pub struct OverviewCallbacks {
+    pub on_audit_defaults: Rc<dyn Fn()>,
+    pub on_scan_folder: Rc<dyn Fn()>,
+}
 
 #[cfg(feature = "gtk")]
 fn build_usage_suffix(used: u64, total: u64) -> gtk4::Box {
@@ -44,7 +54,49 @@ fn build_usage_suffix(used: u64, total: u64) -> gtk4::Box {
 
 #[cfg(feature = "gtk")]
 pub fn build_overview_view(vm: &OverviewViewModel) -> gtk4::Widget {
+    build_overview_view_interactive(vm, &[], None)
+}
+
+#[cfg(feature = "gtk")]
+pub fn build_overview_view_interactive(
+    vm: &OverviewViewModel,
+    groups: &[ArtifactGroup],
+    callbacks: Option<OverviewCallbacks>,
+) -> gtk4::Widget {
     let page = adw::PreferencesPage::new();
+
+    // 0. Quick Audit Command Bar
+    if let Some(ref cb) = callbacks {
+        let cta_group = adw::PreferencesGroup::new();
+        cta_group.set_title("Workstation Audit");
+        cta_group.set_description(Some(
+            "Scan installed AI coding agents, package caches, or any project workspace",
+        ));
+
+        let cta_row = adw::ActionRow::new();
+        cta_row.set_title(&escape_markup("Audit Agents, Package Caches & Workspaces"));
+        cta_row.set_subtitle(
+            "Checks ~/.gemini, ~/.claude, ~/.codex, Cargo, npm, pip, uv, yarn, and pnpm",
+        );
+
+        let btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        btn_box.set_valign(gtk4::Align::Center);
+
+        let audit_btn = gtk4::Button::with_label("Audit Agents & Caches");
+        audit_btn.add_css_class("suggested-action");
+        let on_audit = cb.on_audit_defaults.clone();
+        audit_btn.connect_clicked(move |_| on_audit());
+
+        let folder_btn = gtk4::Button::with_label("Scan Folder...");
+        let on_folder = cb.on_scan_folder.clone();
+        folder_btn.connect_clicked(move |_| on_folder());
+
+        btn_box.append(&audit_btn);
+        btn_box.append(&folder_btn);
+        cta_row.add_suffix(&btn_box);
+        cta_group.add(&cta_row);
+        page.add(&cta_group);
+    }
 
     // 1. System Memory Group
     let mem_group = adw::PreferencesGroup::new();
@@ -151,6 +203,75 @@ pub fn build_overview_view(vm: &OverviewViewModel) -> gtk4::Widget {
     cand_label.add_css_class("numeric");
     summary_row.add_suffix(&cand_label);
     agent_group.add(&summary_row);
+
+    // Visual Footprint Breakdown by Category (when audit groups exist)
+    if !groups.is_empty() {
+        let mut agent_bytes = 0u64;
+        let mut cache_bytes = 0u64;
+        let mut build_bytes = 0u64;
+        let mut other_bytes = 0u64;
+
+        for g in groups {
+            let sz = g.total_allocated_bytes.max(g.total_apparent_bytes);
+            if g.target_kind == TargetKind::Agent {
+                agent_bytes = agent_bytes.saturating_add(sz);
+            } else if g.category == root_core::model::ResourceCategory::PackageCache {
+                cache_bytes = cache_bytes.saturating_add(sz);
+            } else if g.category == root_core::model::ResourceCategory::BuildArtifact {
+                build_bytes = build_bytes.saturating_add(sz);
+            } else {
+                other_bytes = other_bytes.saturating_add(sz);
+            }
+        }
+        let grand_total = agent_bytes
+            .saturating_add(cache_bytes)
+            .saturating_add(build_bytes)
+            .saturating_add(other_bytes);
+
+        for (label, bytes) in [
+            ("AI Coding Agents", agent_bytes),
+            ("Package Caches", cache_bytes),
+            ("Build Trees", build_bytes),
+            ("Other Artifacts", other_bytes),
+        ] {
+            if bytes > 0 {
+                let row = adw::ActionRow::new();
+                row.set_title(label);
+                row.set_subtitle(&format_bytes_tabular(bytes));
+                row.add_suffix(&build_usage_suffix(bytes, grand_total));
+                agent_group.add(&row);
+            }
+        }
+
+        // Top Reclaimable Artifacts quick list
+        let reclaimable: Vec<&ArtifactGroup> = groups
+            .iter()
+            .filter(|g| g.is_quarantinable)
+            .take(5)
+            .collect();
+        if !reclaimable.is_empty() {
+            let top_group = adw::PreferencesGroup::new();
+            top_group.set_title("Top Reclaimable Artifacts");
+            top_group.set_description(Some(
+                "Largest eligible scratchpads, caches, and build trees — open Audit & Cleanup to quarantine",
+            ));
+            for g in reclaimable {
+                let row = adw::ActionRow::new();
+                row.set_title(&escape_markup(&format_path_middle(&g.root_path, 52)));
+                row.set_subtitle(&escape_markup(&format!(
+                    "{} | Rule: {} | {} entries",
+                    g.target_name, g.rule_id, g.entry_count
+                )));
+                let sz = gtk4::Label::new(Some(&format_bytes_tabular(
+                    g.total_allocated_bytes.max(g.total_apparent_bytes),
+                )));
+                sz.add_css_class("numeric");
+                row.add_suffix(&sz);
+                top_group.add(&row);
+            }
+            page.add(&top_group);
+        }
+    }
 
     page.add(&agent_group);
 

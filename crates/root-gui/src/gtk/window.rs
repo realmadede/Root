@@ -24,6 +24,8 @@ use crate::app::RootAppController;
 use crate::gtk::views::*;
 #[cfg(feature = "gtk")]
 use crate::model::navigation::NavigationItem;
+#[cfg(feature = "gtk")]
+use crate::model::state::ScanExecutionState;
 
 /// Helper constructing a standardized navigation sidebar row with icon, title, and shortcut.
 #[cfg(feature = "gtk")]
@@ -71,7 +73,7 @@ fn present_confirm_dialog(
         .transient_for(parent)
         .modal(true)
         .resizable(false)
-        .default_width(420)
+        .default_width(430)
         .title(title)
         .build();
 
@@ -123,9 +125,39 @@ fn present_confirm_dialog(
     dialog.present();
 }
 
-/// Helper rebuilding the Resources view with Quarantine & Undo Vault controls.
+/// Opens a native folder chooser and triggers a background inspection on the selected directory.
 #[cfg(feature = "gtk")]
-fn populate_resources_container(
+fn open_folder_scan_dialog(
+    window: &adw::ApplicationWindow,
+    controller: &Rc<RefCell<RootAppController>>,
+    toast_overlay: &adw::ToastOverlay,
+) {
+    let chooser = gtk4::FileChooserNative::new(
+        Some("Select Workspace Directory to Audit"),
+        Some(window),
+        gtk4::FileChooserAction::SelectFolder,
+        Some("Audit"),
+        Some("Cancel"),
+    );
+    let ctrl_inner = controller.clone();
+    let toast_inner = toast_overlay.clone();
+    chooser.connect_response(move |dialog, response| {
+        if response == gtk4::ResponseType::Accept {
+            if let Some(file) = dialog.file() {
+                if let Some(path) = file.path() {
+                    ctrl_inner.borrow_mut().start_scan(path.clone());
+                    let msg = format!("Audit started for {}", path.display());
+                    toast_inner.add_toast(adw::Toast::new(&msg));
+                }
+            }
+        }
+    });
+    chooser.show();
+}
+
+/// Rebuilds Tab 1: Overview Command Center.
+#[cfg(feature = "gtk")]
+fn populate_overview_container(
     container: &gtk4::Box,
     controller: &Rc<RefCell<RootAppController>>,
     toast_overlay: &adw::ToastOverlay,
@@ -135,37 +167,77 @@ fn populate_resources_container(
         container.remove(&child);
     }
 
+    let (overview_vm, groups) = {
+        let ctrl = controller.borrow();
+        (
+            ctrl.overview_vm.clone(),
+            ctrl.resources_vm.artifact_groups().to_vec(),
+        )
+    };
+
+    let ctrl_audit = controller.clone();
+    let toast_audit = toast_overlay.clone();
+
+    let ctrl_folder = controller.clone();
+    let toast_folder = toast_overlay.clone();
+    let win_folder = window.clone();
+
+    let callbacks = OverviewCallbacks {
+        on_audit_defaults: Rc::new(move || {
+            let res = ctrl_audit.borrow_mut().start_default_audit();
+            let msg = match res {
+                Ok(_) => "Auditing AI agents and developer package caches...".to_string(),
+                Err(e) => e,
+            };
+            toast_audit.add_toast(adw::Toast::new(&msg));
+        }),
+        on_scan_folder: Rc::new(move || {
+            open_folder_scan_dialog(&win_folder, &ctrl_folder, &toast_folder);
+        }),
+    };
+
+    container.append(&build_overview_view_interactive(
+        &overview_vm,
+        &groups,
+        Some(callbacks),
+    ));
+}
+
+/// Rebuilds Tab 2: Audit & Cleanup (Grouped Artifact Explorer).
+#[cfg(feature = "gtk")]
+fn populate_resources_container(
+    container: &gtk4::Box,
+    vault_container: &gtk4::Box,
+    controller: &Rc<RefCell<RootAppController>>,
+    toast_overlay: &adw::ToastOverlay,
+    window: &adw::ApplicationWindow,
+) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
     let vm_snapshot = controller.borrow().resources_vm.clone();
-    let vault_entries = crate::vault::list_verified_vault_entries();
 
     let ctrl_q = controller.clone();
-    let box_q = container.clone();
+    let res_q = container.clone();
+    let vault_q = vault_container.clone();
     let toast_q = toast_overlay.clone();
     let win_q = window.clone();
-
-    let ctrl_u = controller.clone();
-    let box_u = container.clone();
-    let toast_u = toast_overlay.clone();
-    let win_u = window.clone();
-
-    let ctrl_p = controller.clone();
-    let box_p = container.clone();
-    let toast_p = toast_overlay.clone();
-    let win_p = window.clone();
 
     let callbacks = ResourcesCallbacks {
         on_quarantine: Rc::new(move |target_path| {
             let ctrl_inner = ctrl_q.clone();
-            let box_inner = box_q.clone();
+            let res_inner = res_q.clone();
+            let vault_inner = vault_q.clone();
             let toast_inner = toast_q.clone();
             let win_inner = win_q.clone();
             let body = format!(
-                "Atomically move '{}' into the local quarantine vault? You can restore it anytime via Undo.",
+                "Atomically move '{}' into the local quarantine vault? You can restore it anytime from Quarantine Vault via Undo.",
                 target_path.display()
             );
             present_confirm_dialog(
                 &win_q,
-                "Quarantine Resource?",
+                "Quarantine Artifact?",
                 &body,
                 "Quarantine",
                 false,
@@ -174,92 +246,201 @@ fn populate_resources_container(
                         Ok(tx_id) => format!("Quarantined successfully (TX: {})", tx_id),
                         Err(err) => format!("Quarantine blocked: {}", err),
                     };
-                    populate_resources_container(&box_inner, &ctrl_inner, &toast_inner, &win_inner);
+                    populate_resources_container(
+                        &res_inner,
+                        &vault_inner,
+                        &ctrl_inner,
+                        &toast_inner,
+                        &win_inner,
+                    );
+                    populate_vault_container(&vault_inner, &toast_inner, &win_inner);
                     toast_inner.add_toast(adw::Toast::new(&msg));
                 }),
             );
         }),
-        on_undo: Rc::new(move |tx_id| {
-            let msg = match crate::vault::undo_transaction(&tx_id) {
-                Ok(restored) => format!("Restored '{}'", restored.display()),
-                Err(err) => format!("Undo failed: {}", err),
-            };
-            populate_resources_container(&box_u, &ctrl_u, &toast_u, &win_u);
-            toast_u.add_toast(adw::Toast::new(&msg));
-        }),
-        on_purge: Rc::new(move |tx_id| {
-            let ctrl_inner = ctrl_p.clone();
-            let box_inner = box_p.clone();
-            let toast_inner = toast_p.clone();
-            let win_inner = win_p.clone();
-            let body = format!(
-                "Permanently remove transaction '{}' from the quarantine vault? This action cannot be undone.",
-                tx_id
-            );
-            present_confirm_dialog(
-                &win_p,
-                "Permanently Purge Quarantined Item?",
-                &body,
-                "Purge",
-                true,
-                Box::new(move || {
-                    let msg = match crate::vault::purge_transaction(&tx_id) {
-                        Ok(()) => format!("Purged transaction '{}' from vault", tx_id),
-                        Err(err) => format!("Purge failed: {}", err),
-                    };
-                    populate_resources_container(&box_inner, &ctrl_inner, &toast_inner, &win_inner);
-                    toast_inner.add_toast(adw::Toast::new(&msg));
-                }),
-            );
-        }),
+        on_undo: Rc::new(|_| {}),
+        on_purge: Rc::new(|_| {}),
     };
 
     container.append(&build_resources_view_interactive(
         &vm_snapshot,
-        &vault_entries,
+        &[],
         Some(callbacks),
     ));
 }
 
-/// Helper rebuilding the Settings view with persistent theme preference saving.
+/// Rebuilds Tab 3: Dedicated Quarantine Vault.
 #[cfg(feature = "gtk")]
-fn populate_settings_container(
+fn populate_vault_container(
     container: &gtk4::Box,
-    controller: &Rc<RefCell<RootAppController>>,
     toast_overlay: &adw::ToastOverlay,
+    window: &adw::ApplicationWindow,
 ) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }
 
-    let vm_snapshot = controller.borrow().settings_vm.clone();
-    let ctrl_theme = controller.clone();
-    let box_theme = container.clone();
-    let toast_theme = toast_overlay.clone();
+    let entries = crate::vault::list_verified_vault_entries();
 
-    let callbacks = SettingsCallbacks {
-        on_theme_changed: Rc::new(move |theme| {
-            let save_res = {
-                let mut ctrl = ctrl_theme.borrow_mut();
-                ctrl.settings_vm.set_theme(theme);
-                ctrl.settings_vm.save_to_disk()
+    let box_u = container.clone();
+    let toast_u = toast_overlay.clone();
+    let win_u = window.clone();
+
+    let box_p = container.clone();
+    let toast_p = toast_overlay.clone();
+    let win_p = window.clone();
+
+    let box_30 = container.clone();
+    let toast_30 = toast_overlay.clone();
+    let win_30 = window.clone();
+
+    let box_empty = container.clone();
+    let toast_empty = toast_overlay.clone();
+    let win_empty = window.clone();
+
+    let callbacks = VaultCallbacks {
+        on_undo: Rc::new(move |tx_id| {
+            let msg = match crate::vault::undo_transaction(&tx_id) {
+                Ok(restored) => format!("Restored '{}'", restored.display()),
+                Err(err) => format!("Undo failed: {}", err),
             };
-            populate_settings_container(&box_theme, &ctrl_theme, &toast_theme);
-            let msg = match save_res {
-                Ok(()) => "Appearance preference saved".to_string(),
-                Err(e) => format!("Theme applied (save warning: {})", e),
-            };
-            toast_theme.add_toast(adw::Toast::new(&msg));
+            populate_vault_container(&box_u, &toast_u, &win_u);
+            toast_u.add_toast(adw::Toast::new(&msg));
+        }),
+        on_purge: Rc::new(move |tx_id| {
+            let box_i = box_p.clone();
+            let toast_i = toast_p.clone();
+            let win_i = win_p.clone();
+            let body = format!(
+                "Permanently delete transaction '{}' from the quarantine vault? This action cannot be undone.",
+                tx_id
+            );
+            present_confirm_dialog(
+                &win_p,
+                "Permanently Purge Item?",
+                &body,
+                "Purge",
+                true,
+                Box::new(move || {
+                    let msg = match crate::vault::purge_transaction(&tx_id) {
+                        Ok(()) => format!("Purged '{}' from vault", tx_id),
+                        Err(err) => format!("Purge failed: {}", err),
+                    };
+                    populate_vault_container(&box_i, &toast_i, &win_i);
+                    toast_i.add_toast(adw::Toast::new(&msg));
+                }),
+            );
+        }),
+        on_purge_older_30d: Rc::new(move || {
+            let box_i = box_30.clone();
+            let toast_i = toast_30.clone();
+            let win_i = win_30.clone();
+            present_confirm_dialog(
+                &win_30,
+                "Purge Items Older Than 30 Days?",
+                "Permanently remove all verified items quarantined more than 30 days ago? This cannot be undone.",
+                "Purge > 30d",
+                true,
+                Box::new(move || {
+                    let msg = match crate::vault::purge_bulk(false, Some(30)) {
+                        Ok(list) => format!("Purged {} aged item(s) from vault", list.len()),
+                        Err(err) => format!("Purge failed: {}", err),
+                    };
+                    populate_vault_container(&box_i, &toast_i, &win_i);
+                    toast_i.add_toast(adw::Toast::new(&msg));
+                }),
+            );
+        }),
+        on_empty_vault: Rc::new(move || {
+            let box_i = box_empty.clone();
+            let toast_i = toast_empty.clone();
+            let win_i = win_empty.clone();
+            present_confirm_dialog(
+                &win_empty,
+                "Empty Quarantine Vault?",
+                "Permanently delete all verified items currently staged in ~/.local/state/root/quarantine? This cannot be undone.",
+                "Empty Vault",
+                true,
+                Box::new(move || {
+                    let msg = match crate::vault::purge_bulk(true, None) {
+                        Ok(list) => format!("Emptied {} item(s) from quarantine vault", list.len()),
+                        Err(err) => format!("Empty vault failed: {}", err),
+                    };
+                    populate_vault_container(&box_i, &toast_i, &win_i);
+                    toast_i.add_toast(adw::Toast::new(&msg));
+                }),
+            );
         }),
     };
 
-    container.append(&build_settings_view_interactive(
+    container.append(&build_vault_view(&entries, Some(callbacks)));
+}
+
+/// Rebuilds the Processes sub-view (with PSS/USS and pidfd Stop Orphan).
+#[cfg(feature = "gtk")]
+fn populate_processes_container(
+    container: &gtk4::Box,
+    controller: &Rc<RefCell<RootAppController>>,
+    toast_overlay: &adw::ToastOverlay,
+    window: &adw::ApplicationWindow,
+) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
+    let vm_snapshot = controller.borrow().processes_vm.clone();
+
+    let ctrl_stop = controller.clone();
+    let box_stop = container.clone();
+    let toast_stop = toast_overlay.clone();
+    let win_stop = window.clone();
+
+    let callbacks = ProcessesCallbacks {
+        on_stop_orphan: Rc::new(move |pid, name, uid, start_ticks| {
+            let ctrl_i = ctrl_stop.clone();
+            let box_i = box_stop.clone();
+            let toast_i = toast_stop.clone();
+            let win_i = win_stop.clone();
+            let body = format!(
+                "Send graceful SIGTERM via Linux pidfd to abandoned orphan PID {} ('{}')?",
+                pid, name
+            );
+            present_confirm_dialog(
+                &win_stop,
+                "Stop Orphaned Process?",
+                &body,
+                "Send SIGTERM",
+                true,
+                Box::new(move || {
+                    #[cfg(target_os = "linux")]
+                    let msg = {
+                        let proc_provider = root_platform::LinuxProcess::new();
+                        match proc_provider.terminate_orphaned_gracefully(pid, uid, start_ticks) {
+                            Ok(()) => format!("Sent graceful SIGTERM to PID {} ({})", pid, name),
+                            Err(e) => format!("Stop orphan refused: {}", e),
+                        }
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let msg = {
+                        let _ = (pid, name, uid, start_ticks);
+                        "pidfd orphan termination is supported only on Linux".to_string()
+                    };
+
+                    ctrl_i.borrow_mut().processes_vm.refresh();
+                    populate_processes_container(&box_i, &ctrl_i, &toast_i, &win_i);
+                    toast_i.add_toast(adw::Toast::new(&msg));
+                }),
+            );
+        }),
+    };
+
+    container.append(&build_processes_view_interactive(
         &vm_snapshot,
         Some(callbacks),
     ));
 }
 
-/// Helper rebuilding the Activity view with live read-only Mode C controls.
+/// Rebuilds the Live Activity (Mode C) sub-view.
 #[cfg(feature = "gtk")]
 fn populate_activity_container(
     container: &gtk4::Box,
@@ -310,7 +491,7 @@ fn populate_activity_container(
     ));
 }
 
-/// Helper rebuilding the Schedule view with live read-only Mode B controls.
+/// Rebuilds the Mode B Schedule sub-view inside Settings & Schedule.
 #[cfg(feature = "gtk")]
 fn populate_schedule_container(
     container: &gtk4::Box,
@@ -387,6 +568,44 @@ fn populate_schedule_container(
     ));
 }
 
+/// Rebuilds the Preferences sub-view inside Settings & Schedule.
+#[cfg(feature = "gtk")]
+fn populate_settings_container(
+    container: &gtk4::Box,
+    controller: &Rc<RefCell<RootAppController>>,
+    toast_overlay: &adw::ToastOverlay,
+) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
+    let vm_snapshot = controller.borrow().settings_vm.clone();
+    let ctrl_theme = controller.clone();
+    let box_theme = container.clone();
+    let toast_theme = toast_overlay.clone();
+
+    let callbacks = SettingsCallbacks {
+        on_theme_changed: Rc::new(move |theme| {
+            let save_res = {
+                let mut ctrl = ctrl_theme.borrow_mut();
+                ctrl.settings_vm.set_theme(theme);
+                ctrl.settings_vm.save_to_disk()
+            };
+            populate_settings_container(&box_theme, &ctrl_theme, &toast_theme);
+            let msg = match save_res {
+                Ok(()) => "Appearance preference saved".to_string(),
+                Err(e) => format!("Theme applied (save warning: {})", e),
+            };
+            toast_theme.add_toast(adw::Toast::new(&msg));
+        }),
+    };
+
+    container.append(&build_settings_view_interactive(
+        &vm_snapshot,
+        Some(callbacks),
+    ));
+}
+
 #[cfg(feature = "gtk")]
 pub fn build_and_present_window(app: &adw::Application) {
     let controller = Rc::new(RefCell::new(RootAppController::new()));
@@ -405,8 +624,8 @@ pub fn build_and_present_window(app: &adw::Application) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Root")
-        .default_width(1080)
-        .default_height(740)
+        .default_width(1100)
+        .default_height(760)
         .build();
 
     let toast_overlay = adw::ToastOverlay::new();
@@ -417,23 +636,22 @@ pub fn build_and_present_window(app: &adw::Application) {
     root_box.set_vexpand(true);
 
     // ==========================================
-    // 1. Vertical Navigation Sidebar (Left Pane)
+    // 1. Vertical Navigation Sidebar (5 Tabs)
     // ==========================================
     let sidebar_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    sidebar_box.set_size_request(240, -1);
+    sidebar_box.set_size_request(248, -1);
     sidebar_box.set_hexpand(false);
     sidebar_box.set_vexpand(true);
     sidebar_box.add_css_class("sidebar");
     sidebar_box.add_css_class("sidebar-pane");
 
-    // Sidebar Header (Branding area; hosts start-side window controls on left-button layouts)
     let sidebar_header = adw::HeaderBar::new();
     sidebar_header.set_show_start_title_buttons(true);
     sidebar_header.set_show_end_title_buttons(false);
     sidebar_header.add_css_class("flat");
 
     let branding_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    let app_icon = gtk4::Image::from_icon_name("system-search-symbolic");
+    let app_icon = gtk4::Image::from_icon_name("drive-harddisk-symbolic");
     app_icon.set_pixel_size(18);
     let app_title = gtk4::Label::new(Some("Root"));
     app_title.add_css_class("title");
@@ -443,7 +661,7 @@ pub fn build_and_present_window(app: &adw::Application) {
     sidebar_header.set_title_widget(Some(&branding_box));
     sidebar_box.append(&sidebar_header);
 
-    // Primary destinations list (Overview, Resources, Agents, Processes, Activity, Schedule)
+    // Top 4 primary tabs
     let top_list = gtk4::ListBox::new();
     top_list.add_css_class("navigation-sidebar");
     top_list.set_selection_mode(gtk4::SelectionMode::Single);
@@ -451,10 +669,8 @@ pub fn build_and_present_window(app: &adw::Application) {
     let primary_items = [
         NavigationItem::Overview,
         NavigationItem::Resources,
-        NavigationItem::Agents,
+        NavigationItem::Vault,
         NavigationItem::Processes,
-        NavigationItem::Activity,
-        NavigationItem::Schedule,
     ];
 
     let mut top_rows = Vec::new();
@@ -465,18 +681,16 @@ pub fn build_and_present_window(app: &adw::Application) {
     }
     sidebar_box.append(&top_list);
 
-    // Flexible vertical spacer pushing Settings to the bottom of the sidebar
     let spacer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     spacer.set_vexpand(true);
     sidebar_box.append(&spacer);
 
-    // Separator line above Settings
     let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
     sep.set_margin_start(12);
     sep.set_margin_end(12);
     sidebar_box.append(&sep);
 
-    // Bottom destinations list (Settings)
+    // Bottom pinned tab (Settings & Schedule)
     let bottom_list = gtk4::ListBox::new();
     bottom_list.add_css_class("navigation-sidebar");
     bottom_list.set_selection_mode(gtk4::SelectionMode::Single);
@@ -484,7 +698,6 @@ pub fn build_and_present_window(app: &adw::Application) {
     bottom_list.append(&settings_row);
     sidebar_box.append(&bottom_list);
 
-    // Operational safety status badge
     let footer_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     footer_box.set_margin_top(8);
     footer_box.set_margin_bottom(12);
@@ -505,7 +718,6 @@ pub fn build_and_present_window(app: &adw::Application) {
 
     root_box.append(&sidebar_box);
 
-    // Vertical Divider between sidebar and content
     let divider = gtk4::Separator::new(gtk4::Orientation::Vertical);
     root_box.append(&divider);
 
@@ -520,30 +732,58 @@ pub fn build_and_present_window(app: &adw::Application) {
     content_header.set_show_start_title_buttons(false);
     content_header.set_show_end_title_buttons(true);
     content_header.add_css_class("flat");
+
     let title_widget = adw::WindowTitle::new(
         NavigationItem::Overview.title(),
         NavigationItem::Overview.subtitle(),
     );
     content_header.set_title_widget(Some(&title_widget));
 
-    // Refresh action button
     let refresh_btn = gtk4::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.set_tooltip_text(Some("Refresh telemetry and process table (Ctrl+R / F5)"));
     content_header.pack_start(&refresh_btn);
 
-    // Scan trigger button
     let scan_btn = gtk4::Button::from_icon_name("system-search-symbolic");
-    scan_btn.set_tooltip_text(Some("Select directory to inspect"));
+    scan_btn.set_tooltip_text(Some("Select workspace directory to audit"));
     content_header.pack_end(&scan_btn);
 
     content_box.append(&content_header);
 
-    // Central ViewStack hosting the seven dedicated views
+    // Live Scan Progress Banner (hidden when idle)
+    let progress_banner = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    progress_banner.set_margin_top(6);
+    progress_banner.set_margin_bottom(6);
+    progress_banner.set_margin_start(16);
+    progress_banner.set_margin_end(16);
+    progress_banner.set_visible(false);
+
+    let scan_bar = gtk4::ProgressBar::new();
+    scan_bar.set_hexpand(true);
+    scan_bar.set_valign(gtk4::Align::Center);
+
+    let scan_lbl = gtk4::Label::new(Some("Scanning..."));
+    scan_lbl.add_css_class("dim-label");
+    scan_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+    scan_lbl.set_max_width_chars(44);
+
+    let cancel_scan_btn = gtk4::Button::with_label("Cancel");
+    {
+        let ctrl_c = controller.clone();
+        cancel_scan_btn.connect_clicked(move |_| {
+            ctrl_c.borrow_mut().cancel_scan();
+        });
+    }
+
+    progress_banner.append(&scan_lbl);
+    progress_banner.append(&scan_bar);
+    progress_banner.append(&cancel_scan_btn);
+    content_box.append(&progress_banner);
+
+    // Central ViewStack hosting the 5 streamlined views
     let view_stack = adw::ViewStack::new();
     view_stack.set_hexpand(true);
     view_stack.set_vexpand(true);
 
-    // Page container boxes (allowing dynamic rebuilds on refresh/scan events)
     let overview_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     overview_container.set_vexpand(true);
     overview_container.set_hexpand(true);
@@ -552,37 +792,84 @@ pub fn build_and_present_window(app: &adw::Application) {
     resources_container.set_vexpand(true);
     resources_container.set_hexpand(true);
 
-    let agents_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    agents_container.set_vexpand(true);
-    agents_container.set_hexpand(true);
+    let vault_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    vault_container.set_vexpand(true);
+    vault_container.set_hexpand(true);
 
+    // Tab 4: Processes & Live (segmented ViewSwitcher between Processes and Live Activity)
+    let runtime_page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    runtime_page.set_vexpand(true);
+    runtime_page.set_hexpand(true);
+    let runtime_stack = adw::ViewStack::new();
+    runtime_stack.set_vexpand(true);
     let processes_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     processes_container.set_vexpand(true);
-    processes_container.set_hexpand(true);
-
     let activity_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     activity_container.set_vexpand(true);
-    activity_container.set_hexpand(true);
+    runtime_stack
+        .add_titled(&processes_container, Some("proc_sub"), "Processes")
+        .set_icon_name(Some("application-x-executable-symbolic"));
+    runtime_stack
+        .add_titled(
+            &activity_container,
+            Some("live_sub"),
+            "Live Activity (Mode C)",
+        )
+        .set_icon_name(Some("utilities-system-monitor-symbolic"));
+    let runtime_switcher = adw::ViewSwitcher::builder()
+        .stack(&runtime_stack)
+        .policy(adw::ViewSwitcherPolicy::Wide)
+        .halign(gtk4::Align::Center)
+        .margin_top(8)
+        .margin_bottom(4)
+        .build();
+    runtime_page.append(&runtime_switcher);
+    runtime_page.append(&runtime_stack);
 
+    // Tab 5: Settings & Schedule (segmented ViewSwitcher between Preferences and Mode B Timers)
+    let settings_page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    settings_page.set_vexpand(true);
+    settings_page.set_hexpand(true);
+    let settings_stack = adw::ViewStack::new();
+    settings_stack.set_vexpand(true);
+    let prefs_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    prefs_container.set_vexpand(true);
     let schedule_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     schedule_container.set_vexpand(true);
-    schedule_container.set_hexpand(true);
+    settings_stack
+        .add_titled(&prefs_container, Some("prefs_sub"), "Preferences")
+        .set_icon_name(Some("emblem-system-symbolic"));
+    settings_stack
+        .add_titled(
+            &schedule_container,
+            Some("sched_sub"),
+            "Scheduled Inspections (Mode B)",
+        )
+        .set_icon_name(Some("alarm-symbolic"));
+    let settings_switcher = adw::ViewSwitcher::builder()
+        .stack(&settings_stack)
+        .policy(adw::ViewSwitcherPolicy::Wide)
+        .halign(gtk4::Align::Center)
+        .margin_top(8)
+        .margin_bottom(4)
+        .build();
+    settings_page.append(&settings_switcher);
+    settings_page.append(&settings_stack);
 
-    let settings_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    settings_container.set_vexpand(true);
-    settings_container.set_hexpand(true);
-
-    // Populate initial views
-    {
-        let ctrl = controller.borrow();
-        overview_container.append(&build_overview_view(&ctrl.overview_vm));
-        agents_container.append(&build_agents_view(&ctrl.agents_vm));
-        processes_container.append(&build_processes_view(&ctrl.processes_vm));
-    }
-    populate_resources_container(&resources_container, &controller, &toast_overlay, &window);
+    // Populate all 5 views
+    populate_overview_container(&overview_container, &controller, &toast_overlay, &window);
+    populate_resources_container(
+        &resources_container,
+        &vault_container,
+        &controller,
+        &toast_overlay,
+        &window,
+    );
+    populate_vault_container(&vault_container, &toast_overlay, &window);
+    populate_processes_container(&processes_container, &controller, &toast_overlay, &window);
     populate_activity_container(&activity_container, &controller, &toast_overlay);
+    populate_settings_container(&prefs_container, &controller, &toast_overlay);
     populate_schedule_container(&schedule_container, &controller, &toast_overlay);
-    populate_settings_container(&settings_container, &controller, &toast_overlay);
 
     view_stack.add_named(
         &overview_container,
@@ -592,23 +879,9 @@ pub fn build_and_present_window(app: &adw::Application) {
         &resources_container,
         Some(NavigationItem::Resources.page_id()),
     );
-    view_stack.add_named(&agents_container, Some(NavigationItem::Agents.page_id()));
-    view_stack.add_named(
-        &processes_container,
-        Some(NavigationItem::Processes.page_id()),
-    );
-    view_stack.add_named(
-        &activity_container,
-        Some(NavigationItem::Activity.page_id()),
-    );
-    view_stack.add_named(
-        &schedule_container,
-        Some(NavigationItem::Schedule.page_id()),
-    );
-    view_stack.add_named(
-        &settings_container,
-        Some(NavigationItem::Settings.page_id()),
-    );
+    view_stack.add_named(&vault_container, Some(NavigationItem::Vault.page_id()));
+    view_stack.add_named(&runtime_page, Some(NavigationItem::Processes.page_id()));
+    view_stack.add_named(&settings_page, Some(NavigationItem::Settings.page_id()));
 
     content_box.append(&view_stack);
     root_box.append(&content_box);
@@ -617,59 +890,57 @@ pub fn build_and_present_window(app: &adw::Application) {
     window.set_content(Some(&toast_overlay));
 
     // ==========================================
-    // 3. Navigation State Synchronization & Signal Wiring
+    // 3. Coordinated Navigation Logic
     // ==========================================
-    let switch_page = {
-        let view_stack = view_stack.clone();
-        let title_widget = title_widget.clone();
-        let top_list = top_list.clone();
-        let bottom_list = bottom_list.clone();
-        let top_rows = top_rows.clone();
-        let settings_row = settings_row.clone();
-        let ctrl_clone = controller.clone();
-        let is_switching = Rc::new(Cell::new(false));
+    let is_syncing = Rc::new(Cell::new(false));
+    let top_rows_rc = Rc::new(top_rows);
+
+    let switch_page: Rc<dyn Fn(NavigationItem)> = {
+        let ctrl_rc = controller.clone();
+        let stack_rc = view_stack.clone();
+        let title_rc = title_widget.clone();
+        let top_list_rc = top_list.clone();
+        let bottom_list_rc = bottom_list.clone();
+        let top_rows_ref = top_rows_rc.clone();
+        let settings_row_ref = settings_row.clone();
+        let sync_flag = is_syncing.clone();
 
         Rc::new(move |item: NavigationItem| {
-            if is_switching.get() {
+            if sync_flag.get() {
                 return;
             }
-            is_switching.set(true);
+            sync_flag.set(true);
 
-            // 1. Switch ViewStack active page
-            view_stack.set_visible_child_name(item.page_id());
+            ctrl_rc.borrow_mut().navigate_to(item);
+            stack_rc.set_visible_child_name(item.page_id());
+            title_rc.set_title(item.title());
+            title_rc.set_subtitle(item.subtitle());
 
-            // 2. Update Content HeaderBar title and descriptive subtitle
-            title_widget.set_title(item.title());
-            title_widget.set_subtitle(item.subtitle());
-
-            // 3. Synchronize ListBox row selections
-            match item {
-                NavigationItem::Settings => {
-                    top_list.unselect_all();
-                    bottom_list.select_row(Some(&settings_row));
-                }
-                _ => {
-                    bottom_list.unselect_all();
-                    if let Some(row) = top_rows.get(item.index()) {
-                        top_list.select_row(Some(row));
+            if item == NavigationItem::Settings {
+                top_list_rc.unselect_all();
+                bottom_list_rc.select_row(Some(&settings_row_ref));
+            } else {
+                bottom_list_rc.unselect_all();
+                if let Some(idx) = primary_items.iter().position(|&x| x == item) {
+                    if let Some(row) = top_rows_ref.get(idx) {
+                        top_list_rc.select_row(Some(row));
                     }
                 }
             }
 
-            // 4. Update Controller Navigation State
-            ctrl_clone.borrow_mut().navigate_to(item);
-
-            is_switching.set(false);
+            sync_flag.set(false);
         })
     };
 
-    // Connect top list click and keyboard selection
     {
         let switcher = switch_page.clone();
-        top_list.connect_row_selected(move |_, row_opt| {
-            if let Some(row) = row_opt {
-                let idx = row.index() as usize;
-                if let Some(&item) = primary_items.get(idx) {
+        let sync_flag = is_syncing.clone();
+        top_list.connect_row_selected(move |_, opt_row| {
+            if sync_flag.get() {
+                return;
+            }
+            if let Some(row) = opt_row {
+                if let Some(item) = NavigationItem::from_page_id(&row.widget_name()) {
                     switcher(item);
                 }
             }
@@ -678,32 +949,18 @@ pub fn build_and_present_window(app: &adw::Application) {
 
     {
         let switcher = switch_page.clone();
-        top_list.connect_row_activated(move |_, row| {
-            let idx = row.index() as usize;
-            if let Some(&item) = primary_items.get(idx) {
-                switcher(item);
+        let sync_flag = is_syncing.clone();
+        bottom_list.connect_row_selected(move |_, opt_row| {
+            if sync_flag.get() {
+                return;
             }
-        });
-    }
-
-    // Connect bottom list (Settings) click and keyboard selection
-    {
-        let switcher = switch_page.clone();
-        bottom_list.connect_row_selected(move |_, row_opt| {
-            if row_opt.is_some() {
+            if opt_row.is_some() {
                 switcher(NavigationItem::Settings);
             }
         });
     }
 
-    {
-        let switcher = switch_page.clone();
-        bottom_list.connect_row_activated(move |_, _| {
-            switcher(NavigationItem::Settings);
-        });
-    }
-
-    // Connect Gio actions for keyboard shortcuts (Ctrl+1 .. Ctrl+7)
+    // Keyboard shortcuts (Ctrl+1 .. Ctrl+5, Ctrl+R, Ctrl+Q)
     {
         for item in NavigationItem::ALL {
             let action_name = item.page_id();
@@ -736,109 +993,83 @@ pub fn build_and_present_window(app: &adw::Application) {
         }
     }
 
-    // Refresh action button handling
+    // Refresh button
     {
-        let ctrl_clone = controller.clone();
-        let overview_box = overview_container.clone();
+        let ctrl_c = controller.clone();
+        let ov_box = overview_container.clone();
         let proc_box = processes_container.clone();
+        let vault_box = vault_container.clone();
         let sched_box = schedule_container.clone();
-        let toast_overlay_clone = toast_overlay.clone();
+        let toast_c = toast_overlay.clone();
+        let win_c = window.clone();
 
         refresh_btn.connect_clicked(move |_| {
-            let mut ctrl = ctrl_clone.borrow_mut();
-            ctrl.refresh_all();
-
-            // Refresh overview
-            while let Some(child) = overview_box.first_child() {
-                overview_box.remove(&child);
-            }
-            overview_box.append(&build_overview_view(&ctrl.overview_vm));
-
-            // Refresh processes
-            while let Some(child) = proc_box.first_child() {
-                proc_box.remove(&child);
-            }
-            proc_box.append(&build_processes_view(&ctrl.processes_vm));
-            drop(ctrl);
-
-            // Refresh schedule with interactive controls preserved
-            populate_schedule_container(&sched_box, &ctrl_clone, &toast_overlay_clone);
-
-            toast_overlay_clone.add_toast(adw::Toast::new("System telemetry refreshed"));
+            ctrl_c.borrow_mut().refresh_all();
+            populate_overview_container(&ov_box, &ctrl_c, &toast_c, &win_c);
+            populate_processes_container(&proc_box, &ctrl_c, &toast_c, &win_c);
+            populate_vault_container(&vault_box, &toast_c, &win_c);
+            populate_schedule_container(&sched_box, &ctrl_c, &toast_c);
+            toast_c.add_toast(adw::Toast::new("System telemetry refreshed"));
         });
     }
 
-    // Scan trigger button handling (Directory Chooser Dialog)
+    // Top-right Scan Folder button
     {
-        let ctrl_clone = controller.clone();
-        let toast_overlay_clone = toast_overlay.clone();
-        let window_clone = window.clone();
-
+        let ctrl_c = controller.clone();
+        let toast_c = toast_overlay.clone();
+        let win_c = window.clone();
         scan_btn.connect_clicked(move |_| {
-            let chooser = gtk4::FileChooserNative::new(
-                Some("Select Directory to Inspect"),
-                Some(&window_clone),
-                gtk4::FileChooserAction::SelectFolder,
-                Some("Inspect"),
-                Some("Cancel"),
-            );
-            let ctrl_inner = ctrl_clone.clone();
-            let toast_inner = toast_overlay_clone.clone();
-            chooser.connect_response(move |dialog, response| {
-                if response == gtk4::ResponseType::Accept {
-                    if let Some(file) = dialog.file() {
-                        if let Some(path) = file.path() {
-                            let mut ctrl = ctrl_inner.borrow_mut();
-                            ctrl.start_scan(path.clone());
-                            let msg = format!("Resource discovery started for {}", path.display());
-                            toast_inner.add_toast(adw::Toast::new(&msg));
-                        }
-                    }
-                }
-            });
-            chooser.show();
+            open_folder_scan_dialog(&win_c, &ctrl_c, &toast_c);
         });
     }
 
-    // Periodic worker poll timer
+    // Periodic worker poll timer (scan progress, completion, and live Mode C activity)
     {
-        let ctrl_clone = controller.clone();
+        let ctrl_c = controller.clone();
         let res_box = resources_container;
-        let agents_box = agents_container;
-        let overview_box = overview_container;
-        let activity_box = activity_container;
-        let toast_overlay_clone = toast_overlay.clone();
-        let window_poll = window.clone();
+        let vault_box = vault_container;
+        let ov_box = overview_container;
+        let act_box = activity_container;
+        let toast_c = toast_overlay.clone();
+        let win_c = window.clone();
+        let banner_c = progress_banner;
+        let bar_c = scan_bar;
+        let lbl_c = scan_lbl;
 
         glib::timeout_add_local(Duration::from_millis(200), move || {
-            let (scan_completed, scan_failed, scan_cancelled, activity_needs_refresh) = {
-                let mut ctrl = ctrl_clone.borrow_mut();
+            let (
+                scanning_info,
+                scan_completed,
+                scan_failed,
+                scan_cancelled,
+                activity_needs_refresh,
+            ) = {
+                let mut ctrl = ctrl_c.borrow_mut();
                 let prev_state = ctrl.state.scan_state.clone();
                 ctrl.poll_worker_messages();
 
+                let scanning = match &ctrl.state.scan_state {
+                    ScanExecutionState::Scanning {
+                        entries_examined,
+                        current_path,
+                        ..
+                    } => Some((*entries_examined, current_path.clone())),
+                    _ => None,
+                };
+
                 let completed = if let (
-                    crate::model::state::ScanExecutionState::Scanning { .. },
-                    crate::model::state::ScanExecutionState::Completed { total_items, .. },
+                    ScanExecutionState::Scanning { .. },
+                    ScanExecutionState::Completed { total_items, .. },
                 ) = (&prev_state, &ctrl.state.scan_state)
                 {
-                    let items_count = *total_items;
-                    while let Some(child) = agents_box.first_child() {
-                        agents_box.remove(&child);
-                    }
-                    agents_box.append(&build_agents_view(&ctrl.agents_vm));
-
-                    while let Some(child) = overview_box.first_child() {
-                        overview_box.remove(&child);
-                    }
-                    overview_box.append(&build_overview_view(&ctrl.overview_vm));
-                    Some(items_count)
+                    Some(*total_items)
                 } else {
                     None
                 };
 
                 let failed = if let (
-                    crate::model::state::ScanExecutionState::Scanning { .. },
-                    crate::model::state::ScanExecutionState::Failed { error, .. },
+                    ScanExecutionState::Scanning { .. },
+                    ScanExecutionState::Failed { error, .. },
                 ) = (&prev_state, &ctrl.state.scan_state)
                 {
                     Some(error.clone())
@@ -849,42 +1080,45 @@ pub fn build_and_present_window(app: &adw::Application) {
                 let cancelled = matches!(
                     (&prev_state, &ctrl.state.scan_state),
                     (
-                        crate::model::state::ScanExecutionState::Scanning { .. },
-                        crate::model::state::ScanExecutionState::Cancelled { .. }
+                        ScanExecutionState::Scanning { .. },
+                        ScanExecutionState::Cancelled { .. }
                     )
                 );
 
                 let dirty = ctrl.activity_dirty;
                 ctrl.activity_dirty = false;
-                (completed, failed, cancelled, dirty)
+                (scanning, completed, failed, cancelled, dirty)
             };
 
+            if let Some((count, path)) = scanning_info {
+                banner_c.set_visible(true);
+                bar_c.pulse();
+                lbl_c.set_text(&format!("Auditing ({} entries): {}", count, path));
+            } else {
+                banner_c.set_visible(false);
+            }
+
             if let Some(items_count) = scan_completed {
-                populate_resources_container(
-                    &res_box,
-                    &ctrl_clone,
-                    &toast_overlay_clone,
-                    &window_poll,
-                );
-                toast_overlay_clone.add_toast(adw::Toast::new(&format!(
-                    "Resource discovery completed: {} findings",
-                    items_count
+                populate_overview_container(&ov_box, &ctrl_c, &toast_c, &win_c);
+                populate_resources_container(&res_box, &vault_box, &ctrl_c, &toast_c, &win_c);
+                populate_vault_container(&vault_box, &toast_c, &win_c);
+                let groups_count = ctrl_c.borrow().resources_vm.artifact_groups().len();
+                toast_c.add_toast(adw::Toast::new(&format!(
+                    "Audit completed: {} artifact groups ({} raw entries)",
+                    groups_count, items_count
                 )));
             }
 
             if let Some(error) = scan_failed {
-                toast_overlay_clone.add_toast(adw::Toast::new(&format!(
-                    "Discovery scan failed: {}",
-                    error
-                )));
+                toast_c.add_toast(adw::Toast::new(&format!("Audit failed: {}", error)));
             }
 
             if scan_cancelled {
-                toast_overlay_clone.add_toast(adw::Toast::new("Discovery scan cancelled"));
+                toast_c.add_toast(adw::Toast::new("Audit cancelled"));
             }
 
             if activity_needs_refresh {
-                populate_activity_container(&activity_box, &ctrl_clone, &toast_overlay_clone);
+                populate_activity_container(&act_box, &ctrl_c, &toast_c);
             }
 
             glib::ControlFlow::Continue
@@ -893,15 +1127,13 @@ pub fn build_and_present_window(app: &adw::Application) {
 
     // Clean shutdown on window close
     {
-        let ctrl_clone = controller;
+        let ctrl_c = controller;
         window.connect_close_request(move |_| {
-            ctrl_clone.borrow_mut().shutdown();
+            ctrl_c.borrow_mut().shutdown();
             glib::Propagation::Proceed
         });
     }
 
-    // Initial page selection (Overview)
     switch_page(NavigationItem::Overview);
-
     window.present();
 }

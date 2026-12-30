@@ -427,10 +427,17 @@ fn test_22_phase14_storage_accounting_consistency() {
     assert!(scan_plain.is_ok());
 }
 
+#[cfg(target_os = "linux")]
+fn lock_vault_test() -> std::sync::MutexGuard<'static, ()> {
+    static VAULT_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    VAULT_MUTEX.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 // 23. Full isolated Guardian quarantine -> inspect -> undo -> quarantine -> purge lifecycle
 #[cfg(target_os = "linux")]
 #[test]
 fn test_23_guardian_quarantine_undo_and_purge_lifecycle() {
+    let _guard = lock_vault_test();
     isolate_xdg_state();
     let xdg_root = std::path::PathBuf::from(std::env::var("XDG_STATE_HOME").unwrap());
     let project_target = xdg_root.join("sample_proj").join("target").join("debug");
@@ -539,6 +546,7 @@ fn test_23_guardian_quarantine_undo_and_purge_lifecycle() {
 #[cfg(target_os = "linux")]
 #[test]
 fn test_24_scratchpad_directory_quarantine_undo_and_bulk_purge() {
+    let _guard = lock_vault_test();
     isolate_xdg_state();
     let xdg_root = std::path::PathBuf::from(std::env::var("XDG_STATE_HOME").unwrap());
     let scratch_dir = xdg_root

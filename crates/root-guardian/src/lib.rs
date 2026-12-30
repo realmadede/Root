@@ -11,6 +11,7 @@ pub mod fault;
 pub mod journal;
 pub mod policy;
 pub mod reconciler;
+pub mod service;
 pub mod transaction;
 
 #[cfg(target_os = "linux")]
@@ -47,4 +48,5 @@ pub use reconciler::{
 pub use restoration::RestorationEngine;
 #[cfg(target_os = "linux")]
 pub use sandbox::FixtureSandbox;
+pub use service::{MaintenanceService, PurgeOutcome, QuarantineOutcome, VaultEntry};
 pub use transaction::{TransactionContext, TransactionState};

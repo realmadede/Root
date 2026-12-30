@@ -74,33 +74,17 @@ pub fn run_discover(
         filter.kind = Some(TargetKind::Tool);
     }
 
-    // 2. Resolve scan roots (Explicit target or known agent locations)
+    // 2. Resolve scan roots (Explicit target or expanded allowlisted agent & package-cache roots)
     let scan_roots = if let Some(p) = target_path {
         vec![p]
     } else {
-        let mut roots = Vec::new();
         let home = env.home_dir();
-
-        // Check allowlisted agent locations in user home
-        let gemini_dir = home.join(".gemini");
-        if gemini_dir.exists() {
-            roots.push(gemini_dir);
-        }
-
-        let claude_dir = home.join(".claude");
-        if claude_dir.exists() {
-            roots.push(claude_dir);
-        }
-
-        let codex_cache = home.join(".cache/openai");
-        if codex_cache.exists() {
-            roots.push(codex_cache);
-        }
+        let roots = root_core::default_audit_roots(&home);
 
         if roots.is_empty() {
             if !json_output {
                 println!(
-                    "No installed agent directories detected in user home (~/.gemini, ~/.claude, ~/.cache/openai)."
+                    "No installed agent or package-cache directories detected in user home (~/.gemini, ~/.claude, ~/.codex, ~/.cargo/registry/cache, ~/.npm/_cacache, ~/.cache/pip)."
                 );
                 println!("Specify a target workspace directory using '--path <DIRECTORY>'.");
             }

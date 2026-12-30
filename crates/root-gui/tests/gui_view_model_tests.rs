@@ -85,7 +85,7 @@ fn test_02_navigation() {
         NavigationItem::Overview
     );
 
-    // Navigate through all 7 tabs
+    // Navigate through all 5 tabs
     for item in &NavigationItem::ALL {
         controller.navigate_to(*item);
         assert_eq!(controller.state.navigation.current(), *item);
@@ -97,7 +97,7 @@ fn test_02_navigation() {
     assert!(navigated);
     assert_eq!(
         controller.state.navigation.current(),
-        NavigationItem::Schedule
+        NavigationItem::Processes
     );
 }
 
@@ -233,7 +233,10 @@ fn test_06_evidence_presentation() {
         .provenance_facts
         .iter()
         .any(|f| f.contains("HighConfidence")));
-    assert_eq!(vm.guardian_decision, "Preserve (Read-Only Policy)");
+    assert_eq!(
+        vm.guardian_decision,
+        "Eligible: transient artifact (reversible via Undo)"
+    );
 }
 
 // 7. Protection-state presentation
@@ -292,6 +295,10 @@ fn test_09_process_identity_mapping() {
             name: "antigravity-cli".to_string(),
             uid: 1000,
             rss_bytes: 128 * 1024 * 1024,
+            pss_bytes: Some(96 * 1024 * 1024),
+            uss_bytes: Some(80 * 1024 * 1024),
+            is_abandoned: false,
+            start_time_ticks: 100,
             state: root_core::model::ProcessState::Running,
             attributed_tool: Some("Google Antigravity".to_string()),
             confidence: ProcessAttributionConfidence::High,
@@ -303,6 +310,10 @@ fn test_09_process_identity_mapping() {
             name: "systemd".to_string(),
             uid: 0,
             rss_bytes: 16 * 1024 * 1024,
+            pss_bytes: None,
+            uss_bytes: None,
+            is_abandoned: false,
+            start_time_ticks: 1,
             state: root_core::model::ProcessState::Sleeping,
             attributed_tool: None,
             confidence: ProcessAttributionConfidence::Unattributed,
@@ -545,11 +556,9 @@ fn test_19_dark_and_light_appearance() {
 fn test_20_keyboard_accessibility() {
     assert_eq!(NavigationItem::Overview.accelerator(), "<Control>1");
     assert_eq!(NavigationItem::Resources.accelerator(), "<Control>2");
-    assert_eq!(NavigationItem::Agents.accelerator(), "<Control>3");
+    assert_eq!(NavigationItem::Vault.accelerator(), "<Control>3");
     assert_eq!(NavigationItem::Processes.accelerator(), "<Control>4");
-    assert_eq!(NavigationItem::Activity.accelerator(), "<Control>5");
-    assert_eq!(NavigationItem::Schedule.accelerator(), "<Control>6");
-    assert_eq!(NavigationItem::Settings.accelerator(), "<Control>7");
+    assert_eq!(NavigationItem::Settings.accelerator(), "<Control>5");
 }
 
 // 21. Guardian mutation rejection
@@ -765,28 +774,25 @@ fn test_26_native_gtk_component_construction_and_navigation() {
     assert!(settings_w.is_visible() || !settings_w.is_sensitive() || true);
     assert!(settings_interactive_w.is_visible() || !settings_interactive_w.is_sensitive() || true);
 
-    // 2. Mount views in AdwViewStack and test navigation switching
+    // 2. Mount views in AdwViewStack and test 5-tab navigation switching
     let view_stack = libadwaita::ViewStack::new();
+    let vault_w = root_gui::gtk::views::build_vault_view(&[], None);
 
     view_stack.add_named(&overview_w, Some(NavigationItem::Overview.page_id()));
     view_stack.add_named(&resources_w, Some(NavigationItem::Resources.page_id()));
-    view_stack.add_named(&agents_w, Some(NavigationItem::Agents.page_id()));
+    view_stack.add_named(&vault_w, Some(NavigationItem::Vault.page_id()));
     view_stack.add_named(&processes_w, Some(NavigationItem::Processes.page_id()));
-    view_stack.add_named(&activity_w, Some(NavigationItem::Activity.page_id()));
-    view_stack.add_named(&schedule_w, Some(NavigationItem::Schedule.page_id()));
     view_stack.add_named(&settings_w, Some(NavigationItem::Settings.page_id()));
 
     // Verify initial visible child is Overview
     assert_eq!(view_stack.visible_child_name().as_deref(), Some("overview"));
 
-    // Verify switching through all 7 destinations updates visible child
+    // Verify switching through all 5 destinations updates visible child
     let destinations = [
         ("overview", overview_w),
         ("resources", resources_w),
-        ("agents", agents_w),
+        ("vault", vault_w),
         ("processes", processes_w),
-        ("activity", activity_w),
-        ("schedule", schedule_w),
         ("settings", settings_w),
     ];
 
@@ -903,11 +909,9 @@ fn test_28_navigation_model_comprehensive() {
     let rapid_sequence = [
         NavigationItem::Overview,
         NavigationItem::Processes,
-        NavigationItem::Schedule,
+        NavigationItem::Vault,
         NavigationItem::Resources,
         NavigationItem::Settings,
-        NavigationItem::Agents,
-        NavigationItem::Activity,
     ];
     for &target in &rapid_sequence {
         controller.navigate_to(target);
@@ -924,20 +928,12 @@ fn test_28_navigation_model_comprehensive() {
         Some(NavigationItem::Resources)
     );
     assert_eq!(
-        NavigationItem::from_page_id("agents"),
-        Some(NavigationItem::Agents)
+        NavigationItem::from_page_id("vault"),
+        Some(NavigationItem::Vault)
     );
     assert_eq!(
         NavigationItem::from_page_id("processes"),
         Some(NavigationItem::Processes)
-    );
-    assert_eq!(
-        NavigationItem::from_page_id("activity"),
-        Some(NavigationItem::Activity)
-    );
-    assert_eq!(
-        NavigationItem::from_page_id("schedule"),
-        Some(NavigationItem::Schedule)
     );
     assert_eq!(
         NavigationItem::from_page_id("settings"),
@@ -949,7 +945,7 @@ fn test_28_navigation_model_comprehensive() {
     assert_eq!(NavigationItem::from_page_id("bogus"), None);
     assert_eq!(NavigationItem::from_page_id(""), None);
 
-    // Subtitle descriptions for all 7 items exist and are descriptive
+    // Subtitle descriptions for all 5 items exist and are descriptive
     for item in NavigationItem::ALL {
         assert!(!item.subtitle().is_empty());
         assert!(!item.title().is_empty());
@@ -964,7 +960,7 @@ fn test_29_navigation_item_metadata_and_accelerator_contract() {
     use std::collections::HashSet;
 
     let items = NavigationItem::ALL;
-    assert_eq!(items.len(), 7);
+    assert_eq!(items.len(), 5);
 
     let mut page_ids = HashSet::new();
     let mut titles = HashSet::new();
@@ -978,23 +974,23 @@ fn test_29_navigation_item_metadata_and_accelerator_contract() {
         assert!(subtitles.insert(item.subtitle()));
     }
 
-    assert_eq!(page_ids.len(), 7);
-    assert_eq!(titles.len(), 7);
-    assert_eq!(accelerators.len(), 7);
-    assert_eq!(subtitles.len(), 7);
+    assert_eq!(page_ids.len(), 5);
+    assert_eq!(titles.len(), 5);
+    assert_eq!(accelerators.len(), 5);
+    assert_eq!(subtitles.len(), 5);
 }
 
 // 30. Settings page positioning and non-destructive contract
 #[test]
 fn test_30_settings_positioning_and_non_destructive_contract() {
     let items = NavigationItem::ALL;
-    // Settings is the 7th destination (at index 6)
-    assert_eq!(items[6], NavigationItem::Settings);
-    assert_eq!(items[6].page_id(), "settings");
+    // Settings is the 5th destination (at index 4)
+    assert_eq!(items[4], NavigationItem::Settings);
+    assert_eq!(items[4].page_id(), "settings");
 
-    // Top primary navigation items are the first 6
-    let primary = &items[0..6];
-    assert_eq!(primary.len(), 6);
+    // Top primary navigation items are the first 4
+    let primary = &items[0..4];
+    assert_eq!(primary.len(), 4);
     assert!(!primary.contains(&NavigationItem::Settings));
 
     let mut controller = RootAppController::new();
@@ -1093,4 +1089,47 @@ fn test_32_persistent_settings_and_monitor_event_streaming() {
     ctrl.handle_worker_message(WorkerMessage::MonitorEvent(ev));
     assert!(ctrl.activity_dirty);
     assert_eq!(ctrl.activity_vm.events().len(), 1);
+}
+
+// 33. ArtifactGroup aggregation rolls up directory trees and enforces conservative protection tier
+#[test]
+fn test_33_artifact_group_aggregation_and_conservative_tier() {
+    let f1 = make_dummy_finding(
+        "Rust / Cargo",
+        "rust-target",
+        PathBuf::from("/home/user/proj/target/debug/a.o"),
+        4096,
+        ProtectionTier::UserConfirmRequired,
+        LifecycleState::DormantTransient,
+    );
+    let f2 = make_dummy_finding(
+        "Rust / Cargo",
+        "rust-target",
+        PathBuf::from("/home/user/proj/target/debug/b.o"),
+        8192,
+        ProtectionTier::UserConfirmRequired,
+        LifecycleState::DormantTransient,
+    );
+    let f3 = make_dummy_finding(
+        "Google Antigravity",
+        "antigravity-scratch",
+        PathBuf::from("/home/user/.gemini/antigravity/brain/abc/scratch/tmp.txt"),
+        2048,
+        ProtectionTier::UserConfirmRequired,
+        LifecycleState::DormantTransient,
+    );
+
+    let mut vm = root_gui::view_model::ResourcesViewModel::new();
+    vm.load_findings(&[f1, f2, f3]);
+    let groups = vm.artifact_groups();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].root_path, PathBuf::from("/home/user/proj/target"));
+    assert_eq!(groups[0].entry_count, 2);
+    assert!(groups[0].is_quarantinable);
+    assert_eq!(
+        groups[1].root_path,
+        PathBuf::from("/home/user/.gemini/antigravity/brain/abc/scratch")
+    );
+    assert_eq!(groups[1].entry_count, 1);
+    assert!(groups[1].is_quarantinable);
 }

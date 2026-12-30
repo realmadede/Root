@@ -3,7 +3,7 @@ use crate::model::presentation::{
     LifecycleBadge, ProtectionBadge,
 };
 use crate::model::state::{ResourceFilter, ResourceSortField, SortDirection};
-use root_core::discovery::{DiscoveryFinding, LifecycleState, ProcessAttribution};
+use root_core::discovery::{ArtifactGroup, DiscoveryFinding, LifecycleState, ProcessAttribution};
 use root_core::model::ProtectionTier;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -35,11 +35,17 @@ impl ResourceItemViewModel {
         let is_multi_link = finding.metadata.storage.is_multi_link;
 
         let guardian_decision = match finding.protection_tier {
-            ProtectionTier::StrictlyProtected => "Preserve: resource is strictly protected",
-            ProtectionTier::UserConfirmRequired => "Preserve: requires explicit operator review",
-            ProtectionTier::ObsoleteTransient => "Preserve (Read-Only Policy)",
-            ProtectionTier::SafeRecoverable => "Preserve (Read-Only Policy)",
-            ProtectionTier::NonActionable => "Preserve: resource is non-actionable",
+            ProtectionTier::StrictlyProtected => "Protected: never modified or quarantined",
+            ProtectionTier::UserConfirmRequired => {
+                "Eligible: Guardian quarantine with explicit confirmation"
+            }
+            ProtectionTier::ObsoleteTransient => {
+                "Eligible: transient artifact (reversible via Undo)"
+            }
+            ProtectionTier::SafeRecoverable => {
+                "Eligible: safe recoverable cache (reversible via Undo)"
+            }
+            ProtectionTier::NonActionable => "Protected: unrecognized or non-actionable",
         }
         .to_string();
 
@@ -114,11 +120,12 @@ impl ResourceItemViewModel {
     }
 }
 
-/// Resource explorer view-model with filtering, sorting, and bounded list presentation.
+/// Resource explorer view-model with filtering, sorting, artifact grouping, and bounded list presentation.
 #[derive(Debug, Clone, Default)]
 pub struct ResourcesViewModel {
     all_items: Vec<ResourceItemViewModel>,
     filtered_items: Vec<ResourceItemViewModel>,
+    artifact_groups: Vec<ArtifactGroup>,
     filter: ResourceFilter,
     sort_field: ResourceSortField,
     sort_direction: SortDirection,
@@ -131,6 +138,7 @@ impl ResourcesViewModel {
         Self {
             all_items: Vec::new(),
             filtered_items: Vec::new(),
+            artifact_groups: Vec::new(),
             filter: ResourceFilter::default(),
             sort_field: ResourceSortField::Size,
             sort_direction: SortDirection::Descending,
@@ -139,13 +147,19 @@ impl ResourcesViewModel {
         }
     }
 
-    /// Loads findings into the view-model.
+    /// Loads findings into the view-model and computes logical `ArtifactGroup` rollups.
     pub fn load_findings(&mut self, findings: &[DiscoveryFinding]) {
         self.all_items = findings
             .iter()
             .map(ResourceItemViewModel::from_finding)
             .collect();
+        self.artifact_groups = ArtifactGroup::aggregate(findings);
         self.apply_filter_and_sort();
+    }
+
+    /// Returns logical artifact groups sorted descending by allocated bytes.
+    pub fn artifact_groups(&self) -> &[ArtifactGroup] {
+        &self.artifact_groups
     }
 
     /// Sets the maximum items rendered in the list model.

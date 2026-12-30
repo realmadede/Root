@@ -20,11 +20,9 @@ impl RootGtkApplication {
             // Keyboard actions must switch immediately without transition delay.
             app.set_accels_for_action("app.overview", &["<Control>1"]);
             app.set_accels_for_action("app.resources", &["<Control>2"]);
-            app.set_accels_for_action("app.agents", &["<Control>3"]);
+            app.set_accels_for_action("app.vault", &["<Control>3"]);
             app.set_accels_for_action("app.processes", &["<Control>4"]);
-            app.set_accels_for_action("app.activity", &["<Control>5"]);
-            app.set_accels_for_action("app.schedule", &["<Control>6"]);
-            app.set_accels_for_action("app.settings", &["<Control>7"]);
+            app.set_accels_for_action("app.settings", &["<Control>5"]);
             app.set_accels_for_action("app.refresh", &["<Control>r", "F5"]);
             app.set_accels_for_action("app.quit", &["<Control>q"]);
         });

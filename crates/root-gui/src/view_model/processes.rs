@@ -32,6 +32,14 @@ pub struct ProcessItemViewModel {
     pub name: String,
     pub uid: u32,
     pub rss_bytes: u64,
+    #[serde(default)]
+    pub pss_bytes: Option<u64>,
+    #[serde(default)]
+    pub uss_bytes: Option<u64>,
+    #[serde(default)]
+    pub is_abandoned: bool,
+    #[serde(default)]
+    pub start_time_ticks: u64,
     pub state: ProcessState,
     pub attributed_tool: Option<String>,
     pub confidence: ProcessAttributionConfidence,
@@ -45,6 +53,18 @@ impl ProcessItemViewModel {
 
     pub fn rss_display(&self) -> String {
         format_bytes_tabular(self.rss_bytes)
+    }
+
+    pub fn pss_display(&self) -> String {
+        self.pss_bytes
+            .map(format_bytes_tabular)
+            .unwrap_or_else(|| "N/A".to_string())
+    }
+
+    pub fn uss_display(&self) -> String {
+        self.uss_bytes
+            .map(format_bytes_tabular)
+            .unwrap_or_else(|| "N/A".to_string())
     }
 
     pub fn state_display(&self) -> &'static str {
@@ -113,6 +133,10 @@ impl ProcessesViewModel {
                         name: candidate.identity.name,
                         uid: candidate.identity.real_uid,
                         rss_bytes: candidate.memory.rss_bytes,
+                        pss_bytes: candidate.memory.pss_bytes,
+                        uss_bytes: candidate.memory.uss_bytes,
+                        is_abandoned: candidate.is_abandoned,
+                        start_time_ticks: candidate.identity.start_time_ticks,
                         state: candidate.state,
                         attributed_tool,
                         confidence,

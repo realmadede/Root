@@ -78,21 +78,49 @@ impl RootAppController {
 
     /// Triggers an asynchronous inspection of target path.
     pub fn start_scan(&mut self, target_path: PathBuf) -> u64 {
-        // Cancel any active scan
+        self.start_multi_scan(vec![target_path])
+    }
+
+    /// Triggers a one-click audit across all detected AI coding agent and developer package-cache
+    /// roots under the user's home directory.
+    pub fn start_default_audit(&mut self) -> Result<u64, String> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| "HOME environment variable is not set".to_string())?;
+        let roots = root_core::default_audit_roots(&home);
+        if roots.is_empty() {
+            return Err(
+                "No default agent or package-cache directories found under HOME".to_string(),
+            );
+        }
+        Ok(self.start_multi_scan(roots))
+    }
+
+    /// Triggers an asynchronous inspection across multiple target roots.
+    pub fn start_multi_scan(&mut self, target_paths: Vec<PathBuf>) -> u64 {
         self.cancel_scan();
 
         let gen = self.state.next_generation();
         let token = CancellationToken::new();
         self.current_token = Some(token.clone());
 
+        let label = target_paths
+            .first()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Workstation Audit".to_string());
+
         self.state.scan_state = ScanExecutionState::Scanning {
             generation: gen,
-            current_path: target_path.to_string_lossy().to_string(),
+            current_path: label,
             entries_examined: 0,
         };
 
-        let handle =
-            InspectionWorker::spawn_scan(target_path, gen, token, self.worker_sender.clone());
+        let handle = InspectionWorker::spawn_multi_scan(
+            target_paths,
+            gen,
+            token,
+            self.worker_sender.clone(),
+        );
         self.active_worker_handle = Some(handle);
 
         gen
