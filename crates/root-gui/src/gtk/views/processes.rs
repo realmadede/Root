@@ -91,21 +91,10 @@ pub fn build_processes_view_interactive(
 
     for proc in visible.iter().take(200) {
         let row = adw::ActionRow::new();
-        row.set_title(&escape_markup(&format!("PID {} — {}", proc.pid, proc.name)));
+        row.set_title(&escape_markup(&proc.name));
         let sub = match proc.attributed_tool.as_deref() {
-            Some(tool) => format!(
-                "{} | PSS: {} | USS: {} | {}",
-                proc.state_display(),
-                proc.pss_display(),
-                proc.uss_display(),
-                tool
-            ),
-            None => format!(
-                "{} | PSS: {} | USS: {}",
-                proc.state_display(),
-                proc.pss_display(),
-                proc.uss_display()
-            ),
+            Some(tool) => format!("PID {} · {} · PSS {}", proc.pid, tool, proc.pss_display()),
+            None => format!("PID {} · PSS {}", proc.pid, proc.pss_display()),
         };
         row.set_subtitle(&escape_markup(&sub));
 

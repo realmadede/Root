@@ -64,9 +64,7 @@ pub fn build_vault_view(entries: &[VaultEntry], callbacks: Option<VaultCallbacks
         let status = adw::StatusPage::builder()
             .icon_name("user-trash-symbolic")
             .title("Quarantine Vault Is Empty")
-            .description(
-                "Quarantined scratchpads, package caches, and build trees appear here for safe Undo or permanent Purge.",
-            )
+            .description("Quarantined files and folders appear here.")
             .vexpand(true)
             .build();
         let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);

@@ -181,8 +181,8 @@ pub fn build_resources_view_interactive(
         let expander = adw::ExpanderRow::new();
         expander.set_title(&escape_markup(&format_path_middle(&group.root_path, 52)));
         expander.set_subtitle(&escape_markup(&format!(
-            "{} · {} files · {}",
-            group.target_name, group.entry_count, group.rule_id
+            "{} · {} files",
+            group.target_name, group.entry_count
         )));
 
         let sz_bytes = group.total_allocated_bytes.max(group.total_apparent_bytes);
@@ -233,10 +233,17 @@ pub fn build_resources_view_interactive(
         path_detail.set_subtitle(&escape_markup(&group.root_path.display().to_string()));
         expander.add_row(&path_detail);
 
-        let ev_detail = adw::ActionRow::new();
-        ev_detail.set_title("Reason");
-        ev_detail.set_subtitle(&escape_markup(&group.evidence_summary));
-        expander.add_row(&ev_detail);
+        let cat_label = match group.category {
+            ResourceCategory::PackageCache => "Package Cache",
+            ResourceCategory::BuildArtifact => "Build Folder",
+            ResourceCategory::AgentScratchpad => "Agent Temporary Data",
+            ResourceCategory::DiagnosticLog => "Log File",
+            _ => "Workspace Artifact",
+        };
+        let cat_detail = adw::ActionRow::new();
+        cat_detail.set_title("Type");
+        cat_detail.set_subtitle(cat_label);
+        expander.add_row(&cat_detail);
 
         let search_text = format!(
             "{} {} {} {}",
