@@ -1,4 +1,4 @@
-.TH ROOT 1 "October 2026" "Root 0.1.0-rc.1" "User Commands"
+.TH ROOT 1 "December 2026" "Root 1.0.0" "User Commands"
 .SH NAME
 root \- deterministic, local-first resource inspection utility for agentic workflows
 .SH SYNOPSIS
@@ -37,8 +37,20 @@ Start live, rate-limited, read-only filesystem and process observation.
 .TP
 \fBschedule\fR \fIstatus\fR|\fIenable\fR|\fIdisable\fR|\fIhistory\fR
 Manage unprivileged user-level scheduled inspection timers.
+.TP
+\fBquarantine\fR \fB\-\-path\fR \fIPATH\fR [\fB\-\-dry\-run\fR]
+Atomically move an eligible file or directory into the local quarantine vault.
+.TP
+\fBundo\fR \fITRANSACTION_ID\fR
+Roll back a quarantined item to its original path without overwriting existing files.
+.TP
+\fBpurge\fR [\fITRANSACTION_ID\fR | \fB\-\-older\-than\fR \fIDAYS\fR | \fB\-\-all\fR]
+Permanently remove verified items strictly from the local quarantine vault.
+.TP
+\fBstop\-orphan\fR \fB\-\-pid\fR \fIPID\fR [\fB\-\-dry\-run\fR]
+Gracefully stop a corroborated orphaned dev/agent process via Linux pidfd SIGTERM.
 .SH SAFETY INVARIANTS
-Root v0.1.0-rc.1 operates exclusively in Read-Only Safety Mode. All destructive commands (clean, delete, quarantine, restore, prune) are permanently rejected by the Guardian security engine in production.
+Root v1.0.0 operates entirely in unprivileged user space under Guardian Quarantine-First governance. Every file or directory cleanup requires explicit user consent, passes open-FD and Git dirty-tree checks, and stages items atomically into the local quarantine vault before any permanent purge.
 .SH ENVIRONMENT
 .TP
 .B NO_COLOR

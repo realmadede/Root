@@ -7,7 +7,7 @@
 **Deterministic disk, memory, and agent-footprint hygiene for Linux.**<br />
 Audit AI coding agent scratchpads, package caches, and build trees, quarantine safely with instant undo, inspect live RAM and disk graphs, and stop orphaned dev servers — rootless, reversible, and 100% offline.
 
-[![Release](https://flat.badgen.net/badge/RELEASE/v0.1.0--rc.1/2ea44f?icon=github&scale=1.3)](CHANGELOG.md)
+[![Release](https://flat.badgen.net/badge/RELEASE/v1.0.0/2ea44f?icon=github&scale=1.3)](https://github.com/realmadede/Root/releases/latest)
 [![Platform](https://flat.badgen.net/badge/PLATFORM/LINUX%20TIER%201/0066eb?scale=1.3)](docs/platform.md)
 [![Docs](https://flat.badgen.net/badge/DOCS/GUIDES/24292f?icon=book&scale=1.3)](#documentation)
 
@@ -170,7 +170,7 @@ Installs both the headless CLI (`/usr/bin/root`) and desktop GUI (`/usr/bin/root
 
 ```bash
 sha256sum -c SHA256SUMS
-sudo apt install ./root_0.1.0-rc.1-1_amd64.deb
+sudo apt install ./root_1.0.0-1_amd64.deb
 ```
 
 ### 3. Portable Standalone Tarball (Unprivileged)
@@ -178,8 +178,8 @@ sudo apt install ./root_0.1.0-rc.1-1_amd64.deb
 Requires zero elevated privileges and installs strictly under `~/.local` (or any custom `--prefix`):
 
 ```bash
-tar -xzf root-v0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz
-cd root-v0.1.0-rc.1-x86_64-unknown-linux-gnu
+tar -xzf root-v1.0.0-x86_64-unknown-linux-gnu.tar.gz
+cd root-v1.0.0-x86_64-unknown-linux-gnu
 ./install.sh --prefix ~/.local
 ~/.local/bin/root doctor
 ```

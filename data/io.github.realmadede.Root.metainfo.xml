@@ -22,6 +22,11 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.0" date="2026-12-30">
+      <description>
+        <p>First stable release featuring the 5-tab GTK4/Libadwaita visual dashboard, Guardian Quarantine Vault with atomic Undo/Purge, Cairo treemap, ML model and Git worktree scanners, and Linux pidfd process control.</p>
+      </description>
+    </release>
     <release version="0.1.0-rc.1" date="2026-10-23">
       <description>
         <p>Release candidate 1 featuring native GTK4 and Libadwaita desktop interface.</p>

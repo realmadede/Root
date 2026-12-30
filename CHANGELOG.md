@@ -2,13 +2,12 @@
 
 All notable engineering milestones for Root are recorded here. Detailed per-phase commit history is preserved in Git.
 
-## [Unreleased] — Pre-v1.0 Hardening & Consolidation
-- Consolidated repository documentation from 67 files to a clean, cross-linked specification set and removed broken machine-local `file://` links.
-- Fixed CLI test isolation so `cargo test` never mutates host `~/.local/state/root/` scan history.
-- Replaced stale internal phase labels in CLI output with consistent release and policy wording.
-- Gated synthetic test fixtures (`root-core::fixtures`) behind a Cargo feature so `tempfile` is excluded from production library dependencies.
-- Implemented Git working-tree safety check (FR-07) so build artifacts inside dirty Git repositories are protected as `StrictlyProtected`.
-- Wired interactive Start/Stop and Enable/Disable controls into the GTK GUI `Activity` (Mode C) and `Schedule` (Mode B) views while preserving the strict read-only boundary.
+## [1.0.0] — 2026-12-30
+- **Native GTK4/Libadwaita Visual Dashboard (`root-gui`)**: Streamlined 5-tab layout (`Overview`, `Audit & Cleanup`, `Quarantine Vault`, `Processes & Live`, `Settings & Schedule`) with pure-Rust Cairo donut ring gauges, 4-card KPI strip, macOS-style stacked storage breakdown bar, interactive `List | Map` squarified treemap, batch multi-select quarantine bar, custom scan folders, and embedded split macOS-Disk + Rust-Gear SVG icon.
+- **Guardian Reversible Maintenance (`root-guardian`, `root-cli`, `root-gui`)**: Unified `MaintenanceService` supporting atomic file and directory quarantine, conflict-aware `undo`, verified vault `purge` (`--older-than`, `--all`), open-FD checks, running-process warnings, FR-07 Git dirty-tree protection, and lifetime reclaimed byte accounting.
+- **Developer, AI Agent & ML Engines (`root-core`)**: Added logical `ArtifactGroup` aggregation, local ML model scanner (Hugging Face, Ollama shared-layer accounting, Whisper, PyTorch), Git worktree merged/clean analyzer, scan-diff snapshot history, and `~/.config/root/rules.d/*.json` declarative user rules.
+- **Safe Unprivileged RAM Recovery (`root-platform`, `root-cli`, `root-gui`)**: Added Linux `pidfd_open` + `pidfd_send_signal(SIGTERM)` graceful stop for corroborated abandoned dev/agent orphans and explicitly selected user processes (with critical desktop/session process protection and exact USS memory accounting).
+- **Documentation & Hygiene**: Consolidated repository documentation to 18 clean cross-linked guides, isolated CLI test state, gated synthetic fixtures behind Cargo features, and pinned GitHub Actions workflows to Node 24 SHA releases.
 
 ## [0.1.0-rc.1] — Phases 00–15 Complete (Read-Only Release Candidate)
 - **Phase 15 — Guardian Filesystem Safety & Continuous Assurance**: Added Linux `PinnedDirectory` / `PinnedFile` (`openat2`), descriptor-pinned Guardian pipeline, CRC-32 framed `RecoveryJournal`, read-only `JournalReconciler`, synthetic `FaultInterceptor` (101 fault-injection tests), and `test_invariants.py` (12 CI invariants).

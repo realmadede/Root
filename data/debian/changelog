@@ -1,3 +1,13 @@
+root (1.0.0-1) unstable; urgency=medium
+
+  * First stable 1.0.0 release of Root for Linux.
+  * Streamlined 5-tab GTK4/Libadwaita desktop GUI with Cairo gauges and treemap.
+  * Guardian-authorized atomic quarantine, conflict-aware undo, and verified vault purge.
+  * AI coding agent, ML model, package cache, and Git worktree discovery.
+  * Unprivileged Linux pidfd graceful process termination with USS memory accounting.
+
+ -- Madede <bagomwaraphael@gmail.com>  Wed, 30 Dec 2026 18:30:00 +0300
+
 root (0.1.0-rc.1-1) unstable; urgency=medium
 
   * Release candidate 1 for Root resource inspection application.
