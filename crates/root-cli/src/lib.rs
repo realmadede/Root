@@ -202,10 +202,12 @@ pub fn dispatch_command(command: Commands) -> Result<()> {
         }
         Commands::Purge {
             transaction_id,
+            all,
+            older_than,
             yes,
             json,
         } => {
-            maintain::run_purge(transaction_id, yes, json)?;
+            maintain::run_purge(transaction_id, all, older_than, yes, json)?;
         }
         Commands::StopOrphan {
             pid,

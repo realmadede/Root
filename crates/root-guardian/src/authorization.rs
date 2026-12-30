@@ -244,8 +244,9 @@ impl AuthorizationEngine {
             };
         }
 
-        // 4. Multi-link shared storage protection
-        if meta.nlink() > 1 && !request.allow_multi_link {
+        // 4. Multi-link shared storage protection (applies to non-directory files;
+        // POSIX directories naturally carry st_nlink >= 2 for '.' and subdirectory '..' entries)
+        if !meta.is_dir() && meta.nlink() > 1 && !request.allow_multi_link {
             return AuthorizationDecision::Denied {
                 reason: RejectionReason::HardLinkShared,
                 explanation: format!(
@@ -495,6 +496,52 @@ impl AuthorizationEngine {
         // 3. Descriptor-relative open verification (ensures regular file, no TOCTOU symlink injection)
         let _pinned_file = parent_dir
             .open_child_file(filename, 0, root_platform::ResolutionOptions::default())
+            .map_err(|e| match e {
+                root_platform::ResolutionError::SymlinkRejected(_) => {
+                    RejectionReason::SymlinkJailEscape
+                }
+                _ => RejectionReason::InvalidPath,
+            })?;
+
+        Ok(())
+    }
+
+    /// Revalidates a directory candidate descriptor-relatively immediately prior to atomic rename.
+    #[cfg(target_os = "linux")]
+    pub fn revalidate_pinned_directory(
+        parent_dir: &root_platform::PinnedDirectory,
+        dirname: &str,
+        expected_dev: u64,
+        expected_ino: u64,
+        expected_uid: u32,
+        consent: Option<&ConsentRecord>,
+        now_epoch_secs: i64,
+    ) -> Result<(), RejectionReason> {
+        if let Some(c) = consent {
+            if !c.is_valid_at(now_epoch_secs) {
+                return Err(RejectionReason::ConsentExpired);
+            }
+        }
+
+        let id = parent_dir
+            .stat_child(dirname)
+            .map_err(|_| RejectionReason::InvalidPath)?;
+
+        if id.is_symlink() {
+            return Err(RejectionReason::SymlinkJailEscape);
+        }
+        if !id.is_dir() {
+            return Err(RejectionReason::FilesystemIdentityChanged);
+        }
+        if id.device_id != expected_dev || id.inode != expected_ino {
+            return Err(RejectionReason::FilesystemIdentityChanged);
+        }
+        if id.uid != expected_uid {
+            return Err(RejectionReason::OwnershipMismatch);
+        }
+
+        let _pinned_dir = parent_dir
+            .open_child_dir(dirname, root_platform::ResolutionOptions::default())
             .map_err(|e| match e {
                 root_platform::ResolutionError::SymlinkRejected(_) => {
                     RejectionReason::SymlinkJailEscape

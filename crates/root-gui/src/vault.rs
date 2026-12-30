@@ -119,16 +119,22 @@ mod linux_vault {
         }
 
         let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-        if meta.is_symlink() || !meta.is_file() {
-            return Err("Only regular non-symlink files can be quarantined".into());
+        if meta.is_symlink() || (!meta.is_file() && !meta.is_dir()) {
+            return Err("Only regular non-symlink files and directories can be quarantined".into());
         }
 
         let canonical_target = path.canonicalize().map_err(|e| e.to_string())?;
         let scope_root = resolve_scope_root(&canonical_target)?;
         let (quarantine_dir, journal_dir, lock_path) = user_state_dirs();
 
+        let file_type = if meta.is_dir() {
+            FileType::Directory
+        } else {
+            FileType::RegularFile
+        };
+
         let resource_meta = ResourceMetadata {
-            file_type: FileType::RegularFile,
+            file_type,
             storage: StorageMeasurement::from_raw(meta.len(), meta.blocks(), meta.nlink()),
             mtime_epoch_secs: meta.mtime(),
             atime_epoch_secs: meta.atime(),

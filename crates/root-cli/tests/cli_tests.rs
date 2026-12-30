@@ -534,3 +534,79 @@ fn test_23_guardian_quarantine_undo_and_purge_lifecycle() {
         "Purged file must be removed from quarantine vault"
     );
 }
+
+// 24. Agent scratchpad directory quarantine -> undo -> re-quarantine -> bulk purge (--all)
+#[cfg(target_os = "linux")]
+#[test]
+fn test_24_scratchpad_directory_quarantine_undo_and_bulk_purge() {
+    isolate_xdg_state();
+    let xdg_root = std::path::PathBuf::from(std::env::var("XDG_STATE_HOME").unwrap());
+    let scratch_dir = xdg_root
+        .join(".gemini")
+        .join("antigravity")
+        .join("brain")
+        .join("test-session-uuid")
+        .join("scratch");
+    fs::create_dir_all(scratch_dir.join("nested")).unwrap();
+    let note_file = scratch_dir.join("nested").join("temp_output.txt");
+    fs::write(&note_file, b"ephemeral-scratchpad-data").unwrap();
+
+    // 1. Quarantine the entire scratchpad directory atomically
+    assert!(run_with_args([
+        "root",
+        "quarantine",
+        "--path",
+        scratch_dir.to_str().unwrap(),
+        "--yes",
+        "--json",
+    ])
+    .is_ok());
+    assert!(
+        !scratch_dir.exists(),
+        "Scratchpad directory must be relocated into quarantine vault"
+    );
+
+    let journal_path = xdg_root.join("root").join("audit").join("journal.jsonl");
+    let records = RecoveryJournal::new(&journal_path)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    let verified = records
+        .iter()
+        .rev()
+        .find(|r| r.state == TransactionState::Verified && r.original_path == scratch_dir)
+        .expect("Expected Verified journal record for scratchpad directory");
+    let tx_id = verified.transaction_id.clone();
+
+    // 2. Undo restores the entire scratchpad directory tree intact
+    assert!(run_with_args(["root", "undo", &tx_id, "--json"]).is_ok());
+    assert!(
+        scratch_dir.is_dir(),
+        "Scratchpad directory must be restored"
+    );
+    assert_eq!(fs::read(&note_file).unwrap(), b"ephemeral-scratchpad-data");
+
+    // 3. Re-quarantine and permanently delete via 'root purge --all --yes'
+    assert!(run_with_args([
+        "root",
+        "quarantine",
+        "--path",
+        scratch_dir.to_str().unwrap(),
+        "--yes",
+    ])
+    .is_ok());
+    assert!(!scratch_dir.exists());
+
+    assert!(run_with_args(["root", "purge", "--all", "--yes", "--json"]).is_ok());
+
+    let after_purge = RecoveryJournal::new(&journal_path)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    assert!(
+        after_purge
+            .iter()
+            .any(|r| r.state == TransactionState::Purged && r.original_path == scratch_dir),
+        "Expected Purged record for scratchpad directory"
+    );
+}

@@ -225,23 +225,30 @@ impl QuarantineStore {
             });
         }
 
-        if let Some(ref expected_sha) = latest.sha256 {
-            let actual_sha = sha256_file(quarantine_path)?;
-            if actual_sha != *expected_sha {
-                return Err(RootError::IntegrityVerificationFailed {
-                    path: quarantine_path.clone(),
-                    reason: format!(
-                        "Quarantine integrity mismatch before purge: '{}' != '{}'",
-                        actual_sha, expected_sha
-                    ),
-                });
+        if meta.is_dir() {
+            fs::remove_dir_all(quarantine_path).map_err(|e| RootError::Io {
+                path: quarantine_path.clone(),
+                source: e,
+            })?;
+        } else {
+            if let Some(ref expected_sha) = latest.sha256 {
+                let actual_sha = sha256_file(quarantine_path)?;
+                if actual_sha != *expected_sha {
+                    return Err(RootError::IntegrityVerificationFailed {
+                        path: quarantine_path.clone(),
+                        reason: format!(
+                            "Quarantine integrity mismatch before purge: '{}' != '{}'",
+                            actual_sha, expected_sha
+                        ),
+                    });
+                }
             }
-        }
 
-        fs::remove_file(quarantine_path).map_err(|e| RootError::Io {
-            path: quarantine_path.clone(),
-            source: e,
-        })?;
+            fs::remove_file(quarantine_path).map_err(|e| RootError::Io {
+                path: quarantine_path.clone(),
+                source: e,
+            })?;
+        }
 
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

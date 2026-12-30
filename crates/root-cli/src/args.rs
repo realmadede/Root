@@ -149,9 +149,9 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Atomically move an eligible file into the local quarantine vault with Guardian verification
+    /// Atomically move an eligible file or directory (e.g. agent scratchpad, target/) into the local quarantine vault
     Quarantine {
-        /// Target file path to quarantine
+        /// Target file or directory path to quarantine
         #[arg(short, long)]
         path: PathBuf,
 
@@ -179,11 +179,19 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Permanently remove a verified item strictly from the local quarantine vault
+    /// Permanently remove verified item(s) strictly from the local quarantine vault
     Purge {
-        /// Transaction ID of a verified quarantined resource
+        /// Transaction ID of a verified quarantined resource (omit when using --all or --older-than)
         #[arg(value_name = "TRANSACTION_ID")]
-        transaction_id: String,
+        transaction_id: Option<String>,
+
+        /// Purge all verified items currently in the quarantine vault
+        #[arg(long, default_value_t = false)]
+        all: bool,
+
+        /// Purge verified items quarantined more than N days ago
+        #[arg(long, value_name = "DAYS")]
+        older_than: Option<u64>,
 
         /// Grant explicit operator confirmation without interactive stdin prompt
         #[arg(short = 'y', long, default_value_t = false)]

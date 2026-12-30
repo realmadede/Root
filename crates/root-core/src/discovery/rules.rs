@@ -45,7 +45,9 @@ impl DiscoveryRule {
             }
             "antigravity-db" => path_str.contains("antigravity-cli/conversation_summaries.db"),
             "antigravity-scratch" => {
-                path_str.contains("antigravity-cli/brain/") && path_str.contains("/scratch")
+                (path_str.contains("antigravity-cli/brain/")
+                    || path_str.contains("antigravity/brain/"))
+                    && path_str.contains("/scratch")
             }
             "antigravity-step-outputs" => {
                 path_str.contains("antigravity-cli/brain/")

@@ -177,7 +177,32 @@ impl TransactionEngine {
             crate::fault::InterceptDecision::Crash(err) => return Err(err),
         }
 
-        let sha256_hash = sha256_file(source_path)?;
+        let is_dir = meta.is_dir();
+        if is_dir && request.candidate.metadata.file_type != root_core::model::FileType::Directory {
+            ctx.fail("Regular file candidate was substituted with a directory")?;
+            return Err(RootError::PolicyViolation {
+                reason: "TOCTOU directory substitution detected before quarantine".into(),
+            });
+        }
+        if !is_dir && request.candidate.metadata.file_type == root_core::model::FileType::Directory
+        {
+            ctx.fail("Directory candidate was substituted with a non-directory")?;
+            return Err(RootError::PolicyViolation {
+                reason: "TOCTOU type substitution detected before quarantine".into(),
+            });
+        }
+
+        // For directory candidates (e.g. agent scratchpads, target/, node_modules/), verify
+        // that every entry within the tree resides on the same device and belongs to operator_uid.
+        if is_dir {
+            Self::verify_directory_tree_safety(source_path, meta.dev(), sandbox.operator_uid())?;
+        }
+
+        let sha256_opt: Option<String> = if is_dir {
+            None
+        } else {
+            Some(sha256_file(source_path)?)
+        };
 
         match interceptor
             .on_fault_point(crate::fault::FaultPoint::AfterHashing, &ctx.transaction_id)
@@ -214,7 +239,7 @@ impl TransactionEngine {
         )?;
 
         ctx.quarantine_path = Some(quarantine_path.clone());
-        ctx.verified_sha256 = Some(sha256_hash.clone());
+        ctx.verified_sha256 = sha256_opt.clone();
 
         // Transition: Authorized -> Prepared
         ctx.transition_to(TransactionState::Prepared)?;
@@ -241,7 +266,7 @@ impl TransactionEngine {
             device_id: expected_dev,
             inode: expected_ino,
             size_bytes,
-            sha256: Some(sha256_hash.clone()),
+            sha256: sha256_opt.clone(),
             reason: receipt.evidence.clone(),
             failure_reason: None,
         };
@@ -291,49 +316,66 @@ impl TransactionEngine {
             (sp_dir, d_dir)
         };
 
-        if let Err(rejection) = AuthorizationEngine::revalidate_full(
-            source_path,
-            expected_dev,
-            expected_ino,
-            sandbox.operator_uid(),
-            expected_parent_dev,
-            expected_parent_ino,
-            Some(sandbox.root()),
-        ) {
-            ctx.fail(format!(
-                "Pre-mutation TOCTOU revalidation failed: {:?}",
-                rejection
-            ))?;
-            let fail_record = JournalRecord {
-                transaction_id: ctx.transaction_id.clone(),
-                timestamp_epoch_secs: ctx.created_at_epoch_secs,
-                state: TransactionState::Failed,
-                original_path: source_path.to_path_buf(),
-                quarantine_path: Some(quarantine_path),
-                device_id: expected_dev,
-                inode: expected_ino,
-                size_bytes,
-                sha256: Some(sha256_hash),
-                reason: "TOCTOU revalidation failed immediately prior to mutation".into(),
-                failure_reason: Some(format!("{:?}", rejection)),
-            };
-            let _ = journal.append(&fail_record);
-            return Err(RootError::PolicyViolation {
-                reason: format!("TOCTOU revalidation failed: {:?}", rejection),
-            });
+        if !is_dir {
+            if let Err(rejection) = AuthorizationEngine::revalidate_full(
+                source_path,
+                expected_dev,
+                expected_ino,
+                sandbox.operator_uid(),
+                expected_parent_dev,
+                expected_parent_ino,
+                Some(sandbox.root()),
+            ) {
+                ctx.fail(format!(
+                    "Pre-mutation TOCTOU revalidation failed: {:?}",
+                    rejection
+                ))?;
+                let fail_record = JournalRecord {
+                    transaction_id: ctx.transaction_id.clone(),
+                    timestamp_epoch_secs: ctx.created_at_epoch_secs,
+                    state: TransactionState::Failed,
+                    original_path: source_path.to_path_buf(),
+                    quarantine_path: Some(quarantine_path),
+                    device_id: expected_dev,
+                    inode: expected_ino,
+                    size_bytes,
+                    sha256: sha256_opt.clone(),
+                    reason: "TOCTOU revalidation failed immediately prior to mutation".into(),
+                    failure_reason: Some(format!("{:?}", rejection)),
+                };
+                let _ = journal.append(&fail_record);
+                return Err(RootError::PolicyViolation {
+                    reason: format!("TOCTOU revalidation failed: {:?}", rejection),
+                });
+            }
         }
 
         // Revalidate descriptor-pinned identity AND consent expiration!
         #[cfg(target_os = "linux")]
-        if let Err(rejection) = AuthorizationEngine::revalidate_pinned(
-            &source_parent_dir,
-            source_filename,
-            expected_dev,
-            expected_ino,
-            sandbox.operator_uid(),
-            request.consent_record.as_ref(),
-            now,
-        ) {
+        let pinned_check = if is_dir {
+            AuthorizationEngine::revalidate_pinned_directory(
+                &source_parent_dir,
+                source_filename,
+                expected_dev,
+                expected_ino,
+                sandbox.operator_uid(),
+                request.consent_record.as_ref(),
+                now,
+            )
+        } else {
+            AuthorizationEngine::revalidate_pinned(
+                &source_parent_dir,
+                source_filename,
+                expected_dev,
+                expected_ino,
+                sandbox.operator_uid(),
+                request.consent_record.as_ref(),
+                now,
+            )
+        };
+
+        #[cfg(target_os = "linux")]
+        if let Err(rejection) = pinned_check {
             ctx.fail(format!(
                 "Pre-mutation descriptor revalidation failed: {:?}",
                 rejection
@@ -347,7 +389,7 @@ impl TransactionEngine {
                 device_id: expected_dev,
                 inode: expected_ino,
                 size_bytes,
-                sha256: Some(sha256_hash),
+                sha256: sha256_opt.clone(),
                 reason: "Pre-mutation descriptor revalidation failed".into(),
                 failure_reason: Some(format!("{:?}", rejection)),
             };
@@ -370,7 +412,7 @@ impl TransactionEngine {
                 device_id: expected_dev,
                 inode: expected_ino,
                 size_bytes,
-                sha256: Some(sha256_hash),
+                sha256: sha256_opt.clone(),
                 reason: "Destination collision in quarantine staging".into(),
                 failure_reason: Some("Destination collision".into()),
             };
@@ -421,7 +463,7 @@ impl TransactionEngine {
                 device_id: expected_dev,
                 inode: expected_ino,
                 size_bytes,
-                sha256: Some(sha256_hash),
+                sha256: sha256_opt.clone(),
                 reason: "Atomic rename failed".into(),
                 failure_reason: Some(e.to_string()),
             };
@@ -453,7 +495,7 @@ impl TransactionEngine {
             device_id: expected_dev,
             inode: expected_ino,
             size_bytes,
-            sha256: Some(sha256_hash.clone()),
+            sha256: sha256_opt.clone(),
             reason: "Atomic move into quarantine completed".into(),
             failure_reason: None,
         };
@@ -488,7 +530,7 @@ impl TransactionEngine {
                 device_id: expected_dev,
                 inode: expected_ino,
                 size_bytes,
-                sha256: Some(sha256_hash),
+                sha256: sha256_opt.clone(),
                 reason: "Post-mutation anomaly: source path still exists after rename".into(),
                 failure_reason: Some("Source path not unlinked".into()),
             };
@@ -519,7 +561,7 @@ impl TransactionEngine {
                     device_id: expected_dev,
                     inode: expected_ino,
                     size_bytes,
-                    sha256: Some(sha256_hash.clone()),
+                    sha256: sha256_opt.clone(),
                     reason: "Post-mutation anomaly: quarantined inode does not match authorized identity".into(),
                     failure_reason: Some(format!(
                         "Quarantined inode ({}:{}) does not match expected ({}:{})",
@@ -537,25 +579,29 @@ impl TransactionEngine {
             }
         }
 
-        if let Err(e) =
-            QuarantineStore::verify_quarantined_resource(&quarantine_path, size_bytes, &sha256_hash)
-        {
-            ctx.transition_to(TransactionState::RecoveryRequired)?;
-            let rec_record = JournalRecord {
-                transaction_id: ctx.transaction_id.clone(),
-                timestamp_epoch_secs: ctx.created_at_epoch_secs,
-                state: TransactionState::RecoveryRequired,
-                original_path: source_path.to_path_buf(),
-                quarantine_path: Some(quarantine_path),
-                device_id: expected_dev,
-                inode: expected_ino,
+        if let Some(ref sha256_hash) = sha256_opt {
+            if let Err(e) = QuarantineStore::verify_quarantined_resource(
+                &quarantine_path,
                 size_bytes,
-                sha256: Some(sha256_hash),
-                reason: "Post-mutation integrity check failed".into(),
-                failure_reason: Some(e.to_string()),
-            };
-            let _ = journal.append(&rec_record);
-            return Err(e);
+                sha256_hash,
+            ) {
+                ctx.transition_to(TransactionState::RecoveryRequired)?;
+                let rec_record = JournalRecord {
+                    transaction_id: ctx.transaction_id.clone(),
+                    timestamp_epoch_secs: ctx.created_at_epoch_secs,
+                    state: TransactionState::RecoveryRequired,
+                    original_path: source_path.to_path_buf(),
+                    quarantine_path: Some(quarantine_path),
+                    device_id: expected_dev,
+                    inode: expected_ino,
+                    size_bytes,
+                    sha256: Some(sha256_hash.clone()),
+                    reason: "Post-mutation integrity check failed".into(),
+                    failure_reason: Some(e.to_string()),
+                };
+                let _ = journal.append(&rec_record);
+                return Err(e);
+            }
         }
 
         match interceptor.on_fault_point(
@@ -582,7 +628,7 @@ impl TransactionEngine {
             device_id: expected_dev,
             inode: expected_ino,
             size_bytes,
-            sha256: Some(sha256_hash),
+            sha256: sha256_opt.clone(),
             reason: "Quarantine verification succeeded; file intact in staging".into(),
             failure_reason: None,
         };
@@ -613,5 +659,66 @@ impl TransactionEngine {
             transaction_id,
             interceptor,
         )
+    }
+
+    /// Bounded non-symlink recursive check ensuring all entries inside a candidate directory
+    /// reside on `expected_dev` and belong to `operator_uid`.
+    fn verify_directory_tree_safety(
+        root: &std::path::Path,
+        expected_dev: u64,
+        operator_uid: u32,
+    ) -> Result<()> {
+        const MAX_ENTRIES: usize = 50_000;
+        let mut stack = vec![root.to_path_buf()];
+        let mut inspected = 0usize;
+
+        while let Some(dir) = stack.pop() {
+            let entries = fs::read_dir(&dir).map_err(|e| RootError::Io {
+                path: dir.clone(),
+                source: e,
+            })?;
+            for entry in entries {
+                inspected += 1;
+                if inspected > MAX_ENTRIES {
+                    return Err(RootError::PolicyViolation {
+                        reason: format!(
+                            "Directory '{}' exceeds maximum safe pre-flight inspection limit ({} entries)",
+                            root.display(),
+                            MAX_ENTRIES
+                        ),
+                    });
+                }
+                let entry = entry.map_err(|e| RootError::Io {
+                    path: dir.clone(),
+                    source: e,
+                })?;
+                let p = entry.path();
+                let meta = fs::symlink_metadata(&p).map_err(|e| RootError::Io {
+                    path: p.clone(),
+                    source: e,
+                })?;
+                if meta.uid() != operator_uid {
+                    return Err(RootError::PolicyViolation {
+                        reason: format!(
+                            "Directory '{}' contains entry '{}' owned by UID {} (expected {})",
+                            root.display(),
+                            p.display(),
+                            meta.uid(),
+                            operator_uid
+                        ),
+                    });
+                }
+                if meta.dev() != expected_dev {
+                    return Err(RootError::CrossDeviceUnsupported {
+                        source_dev: meta.dev(),
+                        dest_dev: expected_dev,
+                    });
+                }
+                if !meta.is_symlink() && meta.is_dir() {
+                    stack.push(p);
+                }
+            }
+        }
+        Ok(())
     }
 }

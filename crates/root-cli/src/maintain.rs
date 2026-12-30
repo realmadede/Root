@@ -162,10 +162,10 @@ mod linux_impl {
             });
         }
 
-        if !meta.is_file() {
+        if !meta.is_file() && !meta.is_dir() {
             return Err(RootError::PolicyViolation {
                 reason: format!(
-                    "Quarantine currently supports regular files only; '{}' is not a regular file",
+                    "Quarantine supports regular files and directories only; '{}' is unsupported",
                     path.display()
                 ),
             });
@@ -190,8 +190,14 @@ mod linux_impl {
         let scope_root = resolve_scope_root(&canonical_target)?;
         let (quarantine_dir, journal_dir, lock_path) = user_state_dirs();
 
+        let file_type = if meta.is_dir() {
+            FileType::Directory
+        } else {
+            FileType::RegularFile
+        };
+
         let resource_meta = ResourceMetadata {
-            file_type: FileType::RegularFile,
+            file_type,
             storage: StorageMeasurement::from_raw(meta.len(), meta.blocks(), meta.nlink()),
             mtime_epoch_secs: meta.mtime(),
             atime_epoch_secs: meta.atime(),
@@ -423,13 +429,25 @@ mod linux_impl {
         Ok(())
     }
 
-    pub fn run_purge(transaction_id: String, yes: bool, json_output: bool) -> Result<()> {
+    pub fn run_purge(
+        transaction_id: Option<String>,
+        all: bool,
+        older_than_days: Option<u64>,
+        yes: bool,
+        json_output: bool,
+    ) -> Result<()> {
         let env = NativeEnvironment::new();
         let uid = env.current_uid();
         if uid == 0 {
             return Err(RootError::PolicyViolation {
                 reason: "Root refuses to execute maintenance operations as UID 0 (root).".into(),
             });
+        }
+
+        if transaction_id.is_none() && !all && older_than_days.is_none() {
+            return Err(RootError::InvalidPath(
+                "Specify a <TRANSACTION_ID>, '--all', or '--older-than <DAYS>' to purge from the quarantine vault.".into(),
+            ));
         }
 
         let (quarantine_dir, journal_dir, lock_path) = user_state_dirs();
@@ -443,27 +461,44 @@ mod linux_impl {
 
         let journal_path = journal_dir.join("journal.jsonl");
         let mut journal = RecoveryJournal::new(&journal_path)?;
-        let latest =
-            journal
-                .find_latest(&transaction_id)?
-                .ok_or_else(|| RootError::TransactionFailed {
-                    tx_id: transaction_id.clone(),
-                    reason: "No journal record found for transaction".into(),
-                })?;
 
-        if latest.state != TransactionState::Verified {
-            return Err(RootError::InvalidStateTransition {
-                from: format!("{:?}", latest.state),
-                to: "Purged".into(),
-            });
+        let target_ids: Vec<String> = if let Some(tx_id) = transaction_id {
+            vec![tx_id]
+        } else {
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let min_age_secs = older_than_days.map(|d| (d as i64) * 86_400);
+
+            let mut latest_by_tx = std::collections::HashMap::new();
+            for rec in journal.read_all()? {
+                latest_by_tx.insert(rec.transaction_id.clone(), rec);
+            }
+            latest_by_tx
+                .into_values()
+                .filter(|r| r.state == TransactionState::Verified)
+                .filter(|r| match min_age_secs {
+                    Some(age) => now_secs.saturating_sub(r.timestamp_epoch_secs) >= age,
+                    None => all,
+                })
+                .map(|r| r.transaction_id)
+                .collect()
+        };
+
+        if target_ids.is_empty() {
+            if json_output {
+                println!("[]");
+            } else {
+                println!("No verified quarantined items matched purge criteria.");
+            }
+            return Ok(());
         }
 
         if !yes {
             let prompt = format!(
-                "Permanently purge quarantined transaction '{}' ({} bytes, originally '{}')? This cannot be undone. Type 'yes' to confirm: ",
-                transaction_id,
-                latest.size_bytes,
-                latest.original_path.display()
+                "Permanently purge {} verified item(s) from the quarantine vault? This cannot be undone. Type 'yes' to confirm: ",
+                target_ids.len()
             );
             if !prompt_confirmation(&prompt)? {
                 return Err(RootError::PolicyViolation {
@@ -472,35 +507,59 @@ mod linux_impl {
             }
         }
 
-        let scope_root = resolve_scope_root(&latest.original_path)?;
-        let boundary =
-            FixtureSandbox::with_state_dirs(&scope_root, &quarantine_dir, &journal_dir, uid)?;
+        let mut reports = Vec::new();
+        for tx_id in target_ids {
+            let latest =
+                journal
+                    .find_latest(&tx_id)?
+                    .ok_or_else(|| RootError::TransactionFailed {
+                        tx_id: tx_id.clone(),
+                        reason: "No journal record found for transaction".into(),
+                    })?;
 
-        let purged =
-            QuarantineStore::purge_quarantined_resource(&boundary, &mut journal, &transaction_id)?;
+            if latest.state != TransactionState::Verified {
+                return Err(RootError::InvalidStateTransition {
+                    from: format!("{:?}", latest.state),
+                    to: "Purged".into(),
+                });
+            }
 
-        let report = PurgeCliReport {
-            transaction_id: purged.transaction_id.clone(),
-            purged_path: purged
-                .quarantine_path
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default(),
-            size_bytes: purged.size_bytes,
-            state: format!("{:?}", purged.state),
-        };
+            let scope_root = resolve_scope_root(&latest.original_path)?;
+            let boundary =
+                FixtureSandbox::with_state_dirs(&scope_root, &quarantine_dir, &journal_dir, uid)?;
+
+            let purged =
+                QuarantineStore::purge_quarantined_resource(&boundary, &mut journal, &tx_id)?;
+
+            reports.push(PurgeCliReport {
+                transaction_id: purged.transaction_id.clone(),
+                purged_path: purged
+                    .quarantine_path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                size_bytes: purged.size_bytes,
+                state: format!("{:?}", purged.state),
+            });
+        }
 
         if json_output {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&report)
+                serde_json::to_string_pretty(&reports)
                     .map_err(|e| RootError::Serialization(e.to_string()))?
             );
         } else {
-            println!("Quarantined resource permanently purged:");
-            println!("  Transaction ID: {}", report.transaction_id);
-            println!("  Purged Vault  : {}", report.purged_path);
-            println!("  Reclaimed     : {} bytes", report.size_bytes);
+            println!(
+                "Permanently purged {} verified item(s) from quarantine vault:",
+                reports.len()
+            );
+            for r in &reports {
+                println!(
+                    "  - {} ({} bytes) -> {}",
+                    r.transaction_id, r.size_bytes, r.purged_path
+                );
+            }
         }
 
         Ok(())
@@ -647,14 +706,20 @@ pub fn run_undo(transaction_id: String, json_output: bool) -> Result<()> {
     }
 }
 
-pub fn run_purge(transaction_id: String, yes: bool, json_output: bool) -> Result<()> {
+pub fn run_purge(
+    transaction_id: Option<String>,
+    all: bool,
+    older_than_days: Option<u64>,
+    yes: bool,
+    json_output: bool,
+) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
-        linux_impl::run_purge(transaction_id, yes, json_output)
+        linux_impl::run_purge(transaction_id, all, older_than_days, yes, json_output)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (transaction_id, yes, json_output);
+        let _ = (transaction_id, all, older_than_days, yes, json_output);
         Err(RootError::PolicyViolation {
             reason: "Guardian quarantine purge is currently supported only on Linux.".into(),
         })

@@ -141,7 +141,7 @@ pub fn build_resources_view_interactive(
                 ProtectionTier::UserConfirmRequired
                     | ProtectionTier::ObsoleteTransient
                     | ProtectionTier::SafeRecoverable
-            ) && row.path.is_file();
+            ) && (row.path.is_file() || row.path.is_dir());
 
             if eligible_for_quarantine {
                 if let Some(ref cb) = callbacks {
