@@ -31,18 +31,17 @@ use crate::traits::{FsEventSource, ProcessProvider, ResourceAccountant};
 /// Whether a directory entry is a link-like object that must not be descended into: a symlink on
 /// every platform, and on Windows any reparse point (junctions, mount points, placeholders).
 pub fn is_link_like(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
     }
-    false
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 /// Agent attribution by path substring, identical to the Linux watcher's rule.

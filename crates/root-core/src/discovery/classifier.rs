@@ -371,13 +371,7 @@ fn match_path_in_arg(path: &Path, raw_arg: &str) -> bool {
     }
 
     // If resource path is relative, match trailing path component boundary
-    if !path.is_absolute()
-        && (norm_arg.ends_with(&format!("/{}", norm_path)) || norm_arg == norm_path)
-    {
-        return true;
-    }
-
-    false
+    !path.is_absolute() && (norm_arg.ends_with(&format!("/{}", norm_path)) || norm_arg == norm_path)
 }
 
 fn is_transient_category(category: ResourceCategory) -> bool {
