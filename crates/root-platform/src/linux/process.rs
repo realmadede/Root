@@ -303,3 +303,41 @@ impl ProcessProvider for LinuxProcess {
         }))
     }
 }
+
+impl LinuxProcess {
+    /// Scans `/proc/<pid>/fd` for unprivileged user processes currently holding an open file
+    /// descriptor pointing to `(dev, ino)`.
+    ///
+    /// Skips the calling process itself and silently ignores inaccessible `/proc` entries.
+    pub fn find_pid_holding_inode(dev: u64, ino: u64) -> Option<u32> {
+        use std::os::unix::fs::MetadataExt;
+
+        let self_pid = std::process::id();
+        let proc_entries = fs::read_dir("/proc").ok()?;
+
+        for entry in proc_entries.flatten() {
+            let pid_str = entry.file_name();
+            let Some(pid) = pid_str.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            if pid == self_pid {
+                continue;
+            }
+
+            let fd_dir = entry.path().join("fd");
+            let Ok(fds) = fs::read_dir(&fd_dir) else {
+                continue;
+            };
+
+            for fd_entry in fds.flatten() {
+                if let Ok(meta) = fs::metadata(fd_entry.path()) {
+                    if meta.dev() == dev && meta.ino() == ino {
+                        return Some(pid);
+                    }
+                }
+            }
+        }
+
+        None
+    }
+}

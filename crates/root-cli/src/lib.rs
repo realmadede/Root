@@ -8,6 +8,7 @@ pub mod explain;
 pub mod history;
 pub mod inspect;
 pub mod interactive;
+pub mod maintain;
 pub mod monitor;
 pub mod report;
 pub mod scan;
@@ -31,21 +32,21 @@ where
 {
     let args_vec: Vec<std::ffi::OsString> = args.into_iter().map(|a| a.into()).collect();
 
-    // Check for attempts to access mutation operations through the production CLI
+    // Block uncontrolled direct deletion/termination subcommands; reversible maintenance
+    // must route through Guardian ('quarantine', 'undo', 'purge').
     if let Some(sub_os) = args_vec.get(1) {
         let sub = sub_os.to_string_lossy();
         if sub == "clean"
-            || sub == "quarantine"
             || sub == "restore"
             || sub == "delete"
             || sub == "prune"
             || sub == "destroy"
-            || sub == "purge"
             || sub == "kill"
+            || sub == "remediate"
         {
             return Err(RootError::PolicyViolation {
                 reason: format!(
-                    "Mutation command '{}' is strictly prohibited in the production CLI. Root is operating in Read-Only Safety Mode. Quarantine and restoration mechanics are restricted to isolated synthetic test fixtures.",
+                    "Uncontrolled mutation command '{}' is strictly prohibited. Use Guardian-verified 'root quarantine', 'root undo', or 'root purge' instead.",
                     sub
                 ),
             });
@@ -184,6 +185,27 @@ pub fn dispatch_command(command: Commands) -> Result<()> {
                 max_watches,
                 json,
             })?;
+        }
+        Commands::Quarantine {
+            path,
+            dry_run,
+            yes,
+            json,
+        } => {
+            maintain::run_quarantine(path, dry_run, yes, json)?;
+        }
+        Commands::Undo {
+            transaction_id,
+            json,
+        } => {
+            maintain::run_undo(transaction_id, json)?;
+        }
+        Commands::Purge {
+            transaction_id,
+            yes,
+            json,
+        } => {
+            maintain::run_purge(transaction_id, yes, json)?;
         }
     }
 

@@ -1,0 +1,548 @@
+use root_core::error::Result;
+#[cfg(not(target_os = "linux"))]
+use root_core::error::RootError;
+use std::path::PathBuf;
+
+#[cfg(target_os = "linux")]
+mod linux_impl {
+    use root_core::{
+        discovery::{GitSafetyCache, GitWorktreeStatus, ResourceClassifier},
+        error::{Result, RootError},
+        model::{
+            FileType, ProposedAction, ProtectionTier, ResourceCandidate, ResourceId,
+            ResourceLocation, ResourceMetadata, ResourceOwnership, StorageMeasurement,
+        },
+    };
+    use root_guardian::{
+        AuthorizationRequest, ConsentRecord, FixtureSandbox, GuardianPolicy, QuarantineStore,
+        RecoveryJournal, RestorationEngine, TransactionEngine, TransactionState,
+    };
+    use root_platform::{AdvisoryLock, EnvironmentProvider, NativeEnvironment};
+    use serde::Serialize;
+    use std::{
+        fs,
+        io::{self, Write},
+        os::unix::fs::MetadataExt,
+        path::{Path, PathBuf},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[derive(Debug, Serialize)]
+    struct QuarantineCliReport {
+        mode: &'static str,
+        transaction_id: Option<String>,
+        path: String,
+        quarantine_path: Option<String>,
+        rule_id: String,
+        protection_tier: String,
+        size_bytes: u64,
+        sha256: Option<String>,
+        undo_command: Option<String>,
+    }
+
+    #[derive(Debug, Serialize)]
+    struct UndoCliReport {
+        transaction_id: String,
+        restored_path: String,
+        state: String,
+    }
+
+    #[derive(Debug, Serialize)]
+    struct PurgeCliReport {
+        transaction_id: String,
+        purged_path: String,
+        size_bytes: u64,
+        state: String,
+    }
+
+    pub fn user_state_dirs() -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let home = std::env::var_os("HOME").unwrap_or_default();
+                PathBuf::from(home).join(".local").join("state")
+            });
+        let root_state = base.join("root");
+        (
+            root_state.join("quarantine"),
+            root_state.join("audit"),
+            root_state.join("root.lock"),
+        )
+    }
+
+    fn resolve_scope_root(target: &Path) -> Result<PathBuf> {
+        let canonical_target = if target.exists() {
+            target.canonicalize().map_err(|e| RootError::Io {
+                path: target.to_path_buf(),
+                source: e,
+            })?
+        } else {
+            let parent = target.parent().ok_or_else(|| {
+                RootError::InvalidPath(format!("Path '{}' has no parent", target.display()))
+            })?;
+            let canonical_parent = parent.canonicalize().map_err(|e| RootError::Io {
+                path: parent.to_path_buf(),
+                source: e,
+            })?;
+            let file_name = target
+                .file_name()
+                .ok_or_else(|| RootError::InvalidPath("Target path has no filename".into()))?;
+            canonical_parent.join(file_name)
+        };
+
+        if let Some(xdg) = std::env::var_os("XDG_STATE_HOME") {
+            if let Ok(canonical_xdg) = PathBuf::from(xdg).canonicalize() {
+                if canonical_target.starts_with(&canonical_xdg) {
+                    return Ok(canonical_xdg);
+                }
+            }
+        }
+
+        if let Some(home) = std::env::var_os("HOME") {
+            if let Ok(canonical_home) = PathBuf::from(home).canonicalize() {
+                if canonical_target.starts_with(&canonical_home) {
+                    return Ok(canonical_home);
+                }
+            }
+        }
+
+        Err(RootError::SandboxViolation {
+            path: canonical_target,
+            sandbox_root: std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/home")),
+        })
+    }
+
+    fn prompt_confirmation(prompt: &str) -> Result<bool> {
+        print!("{}", prompt);
+        io::stdout().flush().map_err(|e| RootError::Io {
+            path: PathBuf::from("/dev/stdout"),
+            source: e,
+        })?;
+
+        let mut input = String::new();
+        io::stdin()
+            .read_line(&mut input)
+            .map_err(|e| RootError::Io {
+                path: PathBuf::from("/dev/stdin"),
+                source: e,
+            })?;
+
+        Ok(input.trim().eq_ignore_ascii_case("yes"))
+    }
+
+    pub fn run_quarantine(
+        path: PathBuf,
+        dry_run: bool,
+        yes: bool,
+        json_output: bool,
+    ) -> Result<()> {
+        let env = NativeEnvironment::new();
+        let uid = env.current_uid();
+        if uid == 0 {
+            return Err(RootError::PolicyViolation {
+                reason: "Root refuses to execute maintenance operations as UID 0 (root).".into(),
+            });
+        }
+
+        let meta = fs::symlink_metadata(&path).map_err(|e| RootError::Io {
+            path: path.clone(),
+            source: e,
+        })?;
+
+        if meta.is_symlink() {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Refusing to quarantine symbolic link '{}'; symlinks are never mutated",
+                    path.display()
+                ),
+            });
+        }
+
+        if !meta.is_file() {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Quarantine currently supports regular files only; '{}' is not a regular file",
+                    path.display()
+                ),
+            });
+        }
+
+        if meta.uid() != uid {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Ownership mismatch for '{}': file UID {} != invoking UID {}",
+                    path.display(),
+                    meta.uid(),
+                    uid
+                ),
+            });
+        }
+
+        let canonical_target = path.canonicalize().map_err(|e| RootError::Io {
+            path: path.clone(),
+            source: e,
+        })?;
+
+        let scope_root = resolve_scope_root(&canonical_target)?;
+        let (quarantine_dir, journal_dir, lock_path) = user_state_dirs();
+
+        let resource_meta = ResourceMetadata {
+            file_type: FileType::RegularFile,
+            storage: StorageMeasurement::from_raw(meta.len(), meta.blocks(), meta.nlink()),
+            mtime_epoch_secs: meta.mtime(),
+            atime_epoch_secs: meta.atime(),
+            ctime_epoch_secs: meta.ctime(),
+            permissions_mode: meta.mode() & 0o7777,
+        };
+
+        let read_only_policy = GuardianPolicy::new();
+        let mut finding = ResourceClassifier::classify_entry(
+            &canonical_target,
+            &resource_meta,
+            meta.dev(),
+            meta.ino(),
+            uid,
+            &[],
+            &|t, tier, a, invoking_uid| read_only_policy.evaluate(t, tier, a, invoking_uid),
+        );
+
+        // Enforce FR-07 Git safety invariant prior to authorization
+        let mut git_cache = GitSafetyCache::new();
+        if let GitWorktreeStatus::Dirty { reason, .. } = git_cache.check_path(&canonical_target) {
+            finding.protection_tier = ProtectionTier::StrictlyProtected;
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Git safety invariant (FR-07) blocked quarantine of '{}': {}",
+                    canonical_target.display(),
+                    reason
+                ),
+            });
+        }
+
+        if matches!(
+            finding.protection_tier,
+            ProtectionTier::StrictlyProtected | ProtectionTier::NonActionable
+        ) {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "Resource '{}' is classified as {:?} (rule '{}') and cannot be quarantined",
+                    canonical_target.display(),
+                    finding.protection_tier,
+                    finding.rule_id
+                ),
+            });
+        }
+
+        if dry_run {
+            let report = QuarantineCliReport {
+                mode: "dry_run",
+                transaction_id: None,
+                path: canonical_target.display().to_string(),
+                quarantine_path: Some(quarantine_dir.display().to_string()),
+                rule_id: finding.rule_id.clone(),
+                protection_tier: format!("{:?}", finding.protection_tier),
+                size_bytes: meta.len(),
+                sha256: None,
+                undo_command: None,
+            };
+            if json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report)
+                        .map_err(|e| RootError::Serialization(e.to_string()))?
+                );
+            } else {
+                println!("Dry-run quarantine preview (no files moved):");
+                println!("  Target : {}", report.path);
+                println!("  Rule   : {} ({})", report.rule_id, report.protection_tier);
+                println!("  Size   : {} bytes", report.size_bytes);
+                println!("  Vault  : {}", quarantine_dir.display());
+            }
+            return Ok(());
+        }
+
+        if !yes {
+            let prompt = format!(
+                "Quarantine '{}' ({} bytes, rule '{}', tier {:?}) into '{}'? Type 'yes' to confirm: ",
+                canonical_target.display(),
+                meta.len(),
+                finding.rule_id,
+                finding.protection_tier,
+                quarantine_dir.display()
+            );
+            if !prompt_confirmation(&prompt)? {
+                return Err(RootError::PolicyViolation {
+                    reason: "Quarantine cancelled by operator (confirmation not granted)".into(),
+                });
+            }
+        }
+
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| RootError::Io {
+                path: parent.to_path_buf(),
+                source: e,
+            })?;
+        }
+        let _lock = AdvisoryLock::acquire(&lock_path)?;
+
+        let boundary =
+            FixtureSandbox::with_state_dirs(&scope_root, &quarantine_dir, &journal_dir, uid)?;
+        let mut journal = RecoveryJournal::new(boundary.journal_path())?;
+
+        let candidate = ResourceCandidate {
+            id: ResourceId::from_path_and_inode(&canonical_target, meta.dev(), meta.ino()),
+            location: ResourceLocation::new(canonical_target.clone(), None, meta.dev(), meta.ino()),
+            category: finding.category,
+            metadata: resource_meta,
+            ownership: ResourceOwnership {
+                uid,
+                gid: meta.gid(),
+                is_current_user: true,
+            },
+            associated_agent: Some(finding.target_name.clone()),
+        };
+
+        let now_nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let nonce = format!("cli-{}-{}-{}", std::process::id(), meta.ino(), now_nanos);
+        let consent = ConsentRecord::new(
+            candidate.id.clone(),
+            ProposedAction::Quarantine,
+            canonical_target.clone(),
+            nonce,
+            60,
+        );
+
+        let request = AuthorizationRequest {
+            candidate,
+            requested_action: ProposedAction::Quarantine,
+            classification: finding.protection_tier,
+            invoking_uid: uid,
+            explicit_user_consent: true,
+            consent_record: Some(consent),
+            sandbox_root: Some(boundary.root().to_path_buf()),
+            allow_multi_link: false,
+        };
+
+        let tx = TransactionEngine::quarantine(&boundary, &mut journal, &request)?;
+        let undo_cmd = format!("root undo {}", tx.transaction_id);
+
+        let report = QuarantineCliReport {
+            mode: "quarantined",
+            transaction_id: Some(tx.transaction_id.clone()),
+            path: canonical_target.display().to_string(),
+            quarantine_path: tx.quarantine_path.as_ref().map(|p| p.display().to_string()),
+            rule_id: finding.rule_id,
+            protection_tier: format!("{:?}", finding.protection_tier),
+            size_bytes: meta.len(),
+            sha256: tx.verified_sha256.clone(),
+            undo_command: Some(undo_cmd.clone()),
+        };
+
+        if json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report)
+                    .map_err(|e| RootError::Serialization(e.to_string()))?
+            );
+        } else {
+            println!("Resource quarantined successfully:");
+            println!("  Transaction ID : {}", tx.transaction_id);
+            println!("  Original Path  : {}", report.path);
+            if let Some(ref qp) = report.quarantine_path {
+                println!("  Quarantine Path: {}", qp);
+            }
+            if let Some(ref h) = report.sha256 {
+                println!("  SHA-256        : {}", h);
+            }
+            println!("  Restore Command: {}", undo_cmd);
+        }
+
+        Ok(())
+    }
+
+    pub fn run_undo(transaction_id: String, json_output: bool) -> Result<()> {
+        let env = NativeEnvironment::new();
+        let uid = env.current_uid();
+        if uid == 0 {
+            return Err(RootError::PolicyViolation {
+                reason: "Root refuses to execute maintenance operations as UID 0 (root).".into(),
+            });
+        }
+
+        let (quarantine_dir, journal_dir, lock_path) = user_state_dirs();
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| RootError::Io {
+                path: parent.to_path_buf(),
+                source: e,
+            })?;
+        }
+        let _lock = AdvisoryLock::acquire(&lock_path)?;
+
+        let journal_path = journal_dir.join("journal.jsonl");
+        let mut journal = RecoveryJournal::new(&journal_path)?;
+        let latest =
+            journal
+                .find_latest(&transaction_id)?
+                .ok_or_else(|| RootError::TransactionFailed {
+                    tx_id: transaction_id.clone(),
+                    reason: "No journal record found for transaction".into(),
+                })?;
+
+        let scope_root = resolve_scope_root(&latest.original_path)?;
+        let boundary =
+            FixtureSandbox::with_state_dirs(&scope_root, &quarantine_dir, &journal_dir, uid)?;
+
+        let restored =
+            RestorationEngine::restore_resource(&boundary, &mut journal, &transaction_id)?;
+
+        let report = UndoCliReport {
+            transaction_id: restored.transaction_id.clone(),
+            restored_path: restored.original_path.display().to_string(),
+            state: format!("{:?}", restored.state),
+        };
+
+        if json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report)
+                    .map_err(|e| RootError::Serialization(e.to_string()))?
+            );
+        } else {
+            println!("Resource restored successfully:");
+            println!("  Transaction ID: {}", report.transaction_id);
+            println!("  Restored Path : {}", report.restored_path);
+        }
+
+        Ok(())
+    }
+
+    pub fn run_purge(transaction_id: String, yes: bool, json_output: bool) -> Result<()> {
+        let env = NativeEnvironment::new();
+        let uid = env.current_uid();
+        if uid == 0 {
+            return Err(RootError::PolicyViolation {
+                reason: "Root refuses to execute maintenance operations as UID 0 (root).".into(),
+            });
+        }
+
+        let (quarantine_dir, journal_dir, lock_path) = user_state_dirs();
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| RootError::Io {
+                path: parent.to_path_buf(),
+                source: e,
+            })?;
+        }
+        let _lock = AdvisoryLock::acquire(&lock_path)?;
+
+        let journal_path = journal_dir.join("journal.jsonl");
+        let mut journal = RecoveryJournal::new(&journal_path)?;
+        let latest =
+            journal
+                .find_latest(&transaction_id)?
+                .ok_or_else(|| RootError::TransactionFailed {
+                    tx_id: transaction_id.clone(),
+                    reason: "No journal record found for transaction".into(),
+                })?;
+
+        if latest.state != TransactionState::Verified {
+            return Err(RootError::InvalidStateTransition {
+                from: format!("{:?}", latest.state),
+                to: "Purged".into(),
+            });
+        }
+
+        if !yes {
+            let prompt = format!(
+                "Permanently purge quarantined transaction '{}' ({} bytes, originally '{}')? This cannot be undone. Type 'yes' to confirm: ",
+                transaction_id,
+                latest.size_bytes,
+                latest.original_path.display()
+            );
+            if !prompt_confirmation(&prompt)? {
+                return Err(RootError::PolicyViolation {
+                    reason: "Purge cancelled by operator (confirmation not granted)".into(),
+                });
+            }
+        }
+
+        let scope_root = resolve_scope_root(&latest.original_path)?;
+        let boundary =
+            FixtureSandbox::with_state_dirs(&scope_root, &quarantine_dir, &journal_dir, uid)?;
+
+        let purged =
+            QuarantineStore::purge_quarantined_resource(&boundary, &mut journal, &transaction_id)?;
+
+        let report = PurgeCliReport {
+            transaction_id: purged.transaction_id.clone(),
+            purged_path: purged
+                .quarantine_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            size_bytes: purged.size_bytes,
+            state: format!("{:?}", purged.state),
+        };
+
+        if json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report)
+                    .map_err(|e| RootError::Serialization(e.to_string()))?
+            );
+        } else {
+            println!("Quarantined resource permanently purged:");
+            println!("  Transaction ID: {}", report.transaction_id);
+            println!("  Purged Vault  : {}", report.purged_path);
+            println!("  Reclaimed     : {} bytes", report.size_bytes);
+        }
+
+        Ok(())
+    }
+}
+
+pub fn run_quarantine(path: PathBuf, dry_run: bool, yes: bool, json_output: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux_impl::run_quarantine(path, dry_run, yes, json_output)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (path, dry_run, yes, json_output);
+        Err(RootError::PolicyViolation {
+            reason: "Guardian quarantine is currently supported only on Linux.".into(),
+        })
+    }
+}
+
+pub fn run_undo(transaction_id: String, json_output: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux_impl::run_undo(transaction_id, json_output)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (transaction_id, json_output);
+        Err(RootError::PolicyViolation {
+            reason: "Guardian undo is currently supported only on Linux.".into(),
+        })
+    }
+}
+
+pub fn run_purge(transaction_id: String, yes: bool, json_output: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux_impl::run_purge(transaction_id, yes, json_output)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (transaction_id, yes, json_output);
+        Err(RootError::PolicyViolation {
+            reason: "Guardian quarantine purge is currently supported only on Linux.".into(),
+        })
+    }
+}

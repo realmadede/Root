@@ -366,13 +366,25 @@ pub fn run_inspect_transactions(journal_path: Option<PathBuf>, json_output: bool
     let resolved_journal = if let Some(p) = journal_path {
         p
     } else {
-        let default_path = PathBuf::from(".root_journal");
-        if default_path.exists() {
-            default_path
+        let xdg_journal = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let home = std::env::var_os("HOME").unwrap_or_default();
+                PathBuf::from(home).join(".local").join("state")
+            })
+            .join("root")
+            .join("audit")
+            .join("journal.jsonl");
+        let legacy_path = PathBuf::from(".root_journal");
+        if xdg_journal.exists() {
+            xdg_journal
+        } else if legacy_path.exists() {
+            legacy_path
         } else {
-            return Err(RootError::InvalidPath(
-                "No journal path provided and default '.root_journal' does not exist in current directory.\nSpecify a synthetic test journal with '--journal-path <path>'.".to_string(),
-            ));
+            return Err(RootError::InvalidPath(format!(
+                "No journal path provided and default '{}' does not exist.\nRun 'root quarantine' first or specify '--journal-path <path>'.",
+                xdg_journal.display()
+            )));
         }
     };
 
@@ -386,7 +398,7 @@ pub fn run_inspect_transactions(journal_path: Option<PathBuf>, json_output: bool
         interrupted_count: interrupted.len(),
         records: records.clone(),
         interrupted_transactions: interrupted.clone(),
-        safety_policy: "Quarantine transactions are restricted to isolated synthetic test fixtures. Production cleanup is disabled.".to_string(),
+        safety_policy: "Guardian Quarantine-First Policy: reversible quarantine, conflict-aware undo, and verified vault-only purge.".to_string(),
     };
 
     if json_output {
@@ -425,6 +437,7 @@ pub fn run_inspect_transactions(journal_path: Option<PathBuf>, json_output: bool
         let state_badge = match r.state {
             TransactionState::Verified => Style::green("[VERIFIED]"),
             TransactionState::Restored => Style::green("[RESTORED]"),
+            TransactionState::Purged => Style::cyan("[PURGED]"),
             TransactionState::Failed => Style::red("[FAILED]"),
             TransactionState::RecoveryRequired => Style::yellow("[RECOVERY]"),
             _ => Style::cyan(&format!("[{:?}]", r.state)),

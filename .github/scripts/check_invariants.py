@@ -58,11 +58,11 @@ FORBIDDEN_TRACKED_PATTERNS = [
 ]
 
 PROHIBITED_CLI_SUBCOMMANDS = {
-    "clean", "delete", "purge", "quarantine", "destroy", "kill", "restore", "prune", "remediate"
+    "clean", "delete", "destroy", "kill", "restore", "prune", "remediate"
 }
 
 PROHIBITED_CLI_FLAGS = {
-    "clean", "delete", "purge", "quarantine", "destroy", "kill", "restore", "prune", "remediate"
+    "clean", "delete", "destroy", "kill", "restore", "prune", "remediate"
 }
 
 MUTATION_KEYWORD_PATTERNS = [
@@ -229,7 +229,11 @@ def check_unrestricted_filesystem_deletion() -> list[str]:
             # - scheduler.rs / launchd.rs / task_scheduler.rs (atomic temp rollback and self unit uninstall)
             # - schedule.rs in cli (removes user schedule config file upon explicit disable)
             # - transaction.rs in guardian (isolated synthetic rollback)
-            allowed_stems = {"scheduler.rs", "launchd.rs", "task_scheduler.rs", "schedule.rs", "transaction.rs"}
+            # - quarantine.rs in guardian (verified vault-only purge after SHA-256 & containment checks)
+            allowed_stems = {
+                "scheduler.rs", "launchd.rs", "task_scheduler.rs",
+                "schedule.rs", "transaction.rs", "quarantine.rs"
+            }
             if os.path.basename(file_path) in allowed_stems:
                 continue
 

@@ -141,6 +141,19 @@ impl TransactionEngine {
             });
         }
 
+        // 4b. Verify no other active user process currently holds an open file descriptor to this inode
+        #[cfg(target_os = "linux")]
+        if let Some(holding_pid) =
+            root_platform::LinuxProcess::find_pid_holding_inode(meta.dev(), meta.ino())
+        {
+            let reason = format!(
+                "Target file is currently held open by active process PID {}",
+                holding_pid
+            );
+            ctx.fail(reason.clone())?;
+            return Err(RootError::PolicyViolation { reason });
+        }
+
         match interceptor.on_fault_point(
             crate::fault::FaultPoint::AfterIdentityValidation,
             &ctx.transaction_id,

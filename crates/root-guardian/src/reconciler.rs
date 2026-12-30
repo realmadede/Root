@@ -335,6 +335,7 @@ impl JournalReconciler {
                 TransactionState::Quarantined
                     | TransactionState::Verified
                     | TransactionState::Restored
+                    | TransactionState::Purged
             )
         {
             return TransactionReconciliation {
@@ -567,6 +568,24 @@ impl JournalReconciler {
                         },
                         None,
                         "Restored object missing from both locations.".into(),
+                    )
+                }
+            }
+
+            TransactionState::Purged => {
+                if !source_probe.exists && !dest_probe.exists {
+                    (
+                        ReconciliationOutcome::KnownPerformed,
+                        None,
+                        "Quarantined file was explicitly purged; both original and staging paths are absent.".into(),
+                    )
+                } else {
+                    (
+                        ReconciliationOutcome::Uncertain {
+                            reason: "Transaction marked purged, but original or staging path still exists on disk.".into(),
+                        },
+                        None,
+                        "Unexpected file presence for purged transaction.".into(),
                     )
                 }
             }

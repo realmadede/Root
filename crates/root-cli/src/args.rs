@@ -148,6 +148,51 @@ pub enum Commands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+
+    /// Atomically move an eligible file into the local quarantine vault with Guardian verification
+    Quarantine {
+        /// Target file path to quarantine
+        #[arg(short, long)]
+        path: PathBuf,
+
+        /// Preview eligibility, rule match, and destination without moving files
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+
+        /// Grant explicit operator confirmation without interactive stdin prompt
+        #[arg(short = 'y', long, default_value_t = false)]
+        yes: bool,
+
+        /// Output transaction details as structured JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// Roll back a quarantined file to its original path (conflict-aware; never overwrites)
+    Undo {
+        /// Transaction ID returned by 'root quarantine' or 'root inspect transactions'
+        #[arg(value_name = "TRANSACTION_ID")]
+        transaction_id: String,
+
+        /// Output restoration result as structured JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// Permanently remove a verified item strictly from the local quarantine vault
+    Purge {
+        /// Transaction ID of a verified quarantined resource
+        #[arg(value_name = "TRANSACTION_ID")]
+        transaction_id: String,
+
+        /// Grant explicit operator confirmation without interactive stdin prompt
+        #[arg(short = 'y', long, default_value_t = false)]
+        yes: bool,
+
+        /// Output purge result as structured JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone)]

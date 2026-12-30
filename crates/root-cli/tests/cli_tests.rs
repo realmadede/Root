@@ -324,29 +324,27 @@ fn test_19_synthetic_transaction_diagnostics() {
     assert!(res.is_ok());
 }
 
-// 20. Attempts to access mutation functionality through production CLI commands
+// 20. Uncontrolled direct mutation commands remain strictly prohibited in CLI
 #[test]
 fn test_20_attempts_to_access_mutation_functionality_through_cli() {
     for cmd in &[
         "clean",
-        "quarantine",
         "restore",
         "delete",
         "prune",
         "destroy",
-        "purge",
         "kill",
+        "remediate",
     ] {
         let res = run_with_args(["root", cmd]);
         assert!(
             res.is_err(),
-            "Production CLI must prohibit mutation command '{}'",
+            "Production CLI must prohibit uncontrolled mutation command '{}'",
             cmd
         );
         match res.unwrap_err() {
             RootError::PolicyViolation { reason } => {
                 assert!(reason.contains("strictly prohibited"));
-                assert!(reason.contains("Read-Only Safety Mode"));
             }
             other => panic!("Expected PolicyViolation for '{}', got {:?}", cmd, other),
         }
@@ -427,4 +425,112 @@ fn test_22_phase14_storage_accounting_consistency() {
     // Both scan and discover should execute without error
     let scan_plain = run_with_args(["root", "scan", "--path", temp.path().to_str().unwrap()]);
     assert!(scan_plain.is_ok());
+}
+
+// 23. Full isolated Guardian quarantine -> inspect -> undo -> quarantine -> purge lifecycle
+#[cfg(target_os = "linux")]
+#[test]
+fn test_23_guardian_quarantine_undo_and_purge_lifecycle() {
+    isolate_xdg_state();
+    let xdg_root = std::path::PathBuf::from(std::env::var("XDG_STATE_HOME").unwrap());
+    let project_target = xdg_root.join("sample_proj").join("target").join("debug");
+    fs::create_dir_all(&project_target).unwrap();
+
+    let artifact = project_target.join("build_cache.bin");
+    let payload = b"deterministic-build-artifact-content";
+    fs::write(&artifact, payload).unwrap();
+
+    // 1. Dry-run preview must not move the file
+    assert!(run_with_args([
+        "root",
+        "quarantine",
+        "--path",
+        artifact.to_str().unwrap(),
+        "--dry-run",
+        "--json",
+    ])
+    .is_ok());
+    assert!(artifact.exists(), "Dry-run must not move target file");
+
+    // 2. Protected credentials file must be unconditionally rejected
+    let creds_dir = xdg_root.join(".cargo");
+    fs::create_dir_all(&creds_dir).unwrap();
+    let creds_file = creds_dir.join("credentials.toml");
+    fs::write(&creds_file, "token = \"synthetic\"").unwrap();
+    let creds_res = run_with_args([
+        "root",
+        "quarantine",
+        "--path",
+        creds_file.to_str().unwrap(),
+        "--yes",
+    ]);
+    assert!(
+        creds_res.is_err(),
+        "StrictlyProtected credentials must be rejected by quarantine"
+    );
+    assert!(creds_file.exists());
+
+    // 3. Quarantine the eligible build artifact with explicit confirmation
+    assert!(run_with_args([
+        "root",
+        "quarantine",
+        "--path",
+        artifact.to_str().unwrap(),
+        "--yes",
+        "--json",
+    ])
+    .is_ok());
+    assert!(!artifact.exists(), "Artifact should be relocated to vault");
+
+    // 4. Inspect transactions reads the user XDG journal and finds the Verified record
+    let journal_path = xdg_root.join("root").join("audit").join("journal.jsonl");
+    let journal = RecoveryJournal::new(&journal_path).unwrap();
+    let records = journal.read_all().unwrap();
+    let verified = records
+        .iter()
+        .rev()
+        .find(|r| r.state == TransactionState::Verified && r.original_path == artifact)
+        .expect("Expected Verified journal record for quarantined artifact");
+    let tx_id = verified.transaction_id.clone();
+
+    assert!(run_with_args(["root", "inspect", "transactions", "--json"]).is_ok());
+
+    // 5. Undo restores the exact original file and bytes
+    assert!(run_with_args(["root", "undo", &tx_id, "--json"]).is_ok());
+    assert!(artifact.exists(), "Undo must restore original file");
+    assert_eq!(fs::read(&artifact).unwrap(), payload);
+
+    // 6. Quarantine again and permanently purge from the quarantine vault
+    assert!(run_with_args([
+        "root",
+        "quarantine",
+        "--path",
+        artifact.to_str().unwrap(),
+        "--yes",
+    ])
+    .is_ok());
+    assert!(!artifact.exists());
+
+    let records_after = RecoveryJournal::new(&journal_path)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    let second_verified = records_after
+        .iter()
+        .rev()
+        .find(|r| {
+            r.state == TransactionState::Verified
+                && r.original_path == artifact
+                && r.transaction_id != tx_id
+        })
+        .expect("Expected second Verified record");
+    let second_tx_id = second_verified.transaction_id.clone();
+    let vault_file = second_verified.quarantine_path.clone().unwrap();
+    assert!(vault_file.exists());
+
+    assert!(run_with_args(["root", "purge", &second_tx_id, "--yes", "--json"]).is_ok());
+    assert!(
+        !vault_file.exists(),
+        "Purged file must be removed from quarantine vault"
+    );
 }

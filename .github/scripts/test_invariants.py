@@ -56,8 +56,8 @@ class TestContinuousAssuranceInvariants(unittest.TestCase):
         self.assertEqual(len(violations), len(test_paths), "Must flag all confidential patterns")
 
     def test_prohibited_cli_subcommands_coverage(self):
-        # Mandatory prohibited subcommands must include prune, clean, quarantine, etc.
-        required_subcommands = {"clean", "delete", "purge", "quarantine", "destroy", "kill", "restore", "prune"}
+        # Uncontrolled direct deletion/termination subcommands must remain strictly prohibited
+        required_subcommands = {"clean", "delete", "destroy", "kill", "restore", "prune", "remediate"}
         for cmd in required_subcommands:
             self.assertIn(cmd, PROHIBITED_CLI_SUBCOMMANDS, f"PROHIBITED_CLI_SUBCOMMANDS must contain '{cmd}'")
             self.assertIn(cmd, PROHIBITED_CLI_FLAGS, f"PROHIBITED_CLI_FLAGS must contain '{cmd}'")

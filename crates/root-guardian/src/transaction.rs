@@ -21,6 +21,8 @@ pub enum TransactionState {
     Verified,
     /// Quarantined resource successfully restored back to its original path.
     Restored,
+    /// Quarantined resource permanently purged from quarantine staging upon explicit confirmation.
+    Purged,
     /// Transaction aborted or failed due to an error, policy rejection, or collision.
     Failed,
     /// Incomplete or anomalous state requiring operator intervention or recovery replay.
@@ -50,6 +52,7 @@ impl TransactionState {
 
             // From Verified
             (TransactionState::Verified, TransactionState::Restored) => true,
+            (TransactionState::Verified, TransactionState::Purged) => true,
             (TransactionState::Verified, TransactionState::RecoveryRequired) => true,
 
             // From RecoveryRequired
@@ -69,13 +72,17 @@ impl TransactionState {
             TransactionState::Quarantined => "[QUARANTINED]",
             TransactionState::Verified => "[VERIFIED]",
             TransactionState::Restored => "[RESTORED]",
+            TransactionState::Purged => "[PURGED]",
             TransactionState::Failed => "[FAILED]",
             TransactionState::RecoveryRequired => "[RECOVERY REQUIRED]",
         }
     }
 
     pub fn is_terminal(&self) -> bool {
-        matches!(self, TransactionState::Restored | TransactionState::Failed)
+        matches!(
+            self,
+            TransactionState::Restored | TransactionState::Purged | TransactionState::Failed
+        )
     }
 }
 
@@ -96,13 +103,21 @@ pub struct TransactionContext {
 impl TransactionContext {
     /// Constructs a new transaction in the Proposed state.
     pub fn new(candidate: ResourceCandidate, action: ProposedAction) -> Self {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static TX_SEQ: AtomicU64 = AtomicU64::new(1);
 
-        let random_suffix = format!("{:08x}", now as u32 ^ (candidate.location.inode as u32));
-        let transaction_id = format!("tx_{}_{}", now, random_suffix);
+        let dur = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let now = dur.as_secs() as i64;
+        let nanos = dur.subsec_nanos();
+        let seq = TX_SEQ.fetch_add(1, Ordering::Relaxed) as u32;
+
+        let suffix = (now as u32)
+            ^ (candidate.location.inode as u32)
+            ^ nanos
+            ^ seq.wrapping_mul(0x9e37_79b9);
+        let transaction_id = format!("tx_{}_{:08x}", now, suffix);
         let original_path = candidate.location.path.clone();
 
         Self {
@@ -136,7 +151,7 @@ impl TransactionContext {
         self.failure_reason = Some(reason_str.clone());
 
         // Any state except terminal can fail
-        if self.state != TransactionState::Failed && self.state != TransactionState::Restored {
+        if !self.state.is_terminal() {
             self.state = TransactionState::Failed;
         }
         Ok(())

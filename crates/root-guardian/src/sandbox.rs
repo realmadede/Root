@@ -27,6 +27,41 @@ impl FixtureSandbox {
             path: root.to_path_buf(),
             source: e,
         })?;
+        let quarantine_dir = canonical_root.join(".root_quarantine");
+        let journal_dir = canonical_root.join(".root_journal");
+        Self::with_state_dirs(root, &quarantine_dir, &journal_dir, operator_uid)
+    }
+
+    /// Initializes a verified workspace boundary with explicit XDG quarantine and journal
+    /// directories (e.g., `$XDG_STATE_HOME/root/quarantine` and `$XDG_STATE_HOME/root/audit`).
+    ///
+    /// Rejects system roots and enforces `0o700` permissions on management directories.
+    pub fn with_state_dirs(
+        scope_root: &Path,
+        quarantine_dir: &Path,
+        journal_dir: &Path,
+        operator_uid: u32,
+    ) -> Result<Self> {
+        let canonical_root = scope_root.canonicalize().map_err(|e| RootError::Io {
+            path: scope_root.to_path_buf(),
+            source: e,
+        })?;
+
+        const PROHIBITED_ROOTS: &[&str] = &[
+            "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/run", "/sbin",
+            "/sys", "/usr", "/var",
+        ];
+        if PROHIBITED_ROOTS
+            .iter()
+            .any(|p| canonical_root == Path::new(p))
+        {
+            return Err(RootError::PolicyViolation {
+                reason: format!(
+                    "System root '{}' cannot be used as a quarantine workspace boundary",
+                    canonical_root.display()
+                ),
+            });
+        }
 
         let meta = fs::metadata(&canonical_root).map_err(|e| RootError::Io {
             path: canonical_root.clone(),
@@ -34,39 +69,56 @@ impl FixtureSandbox {
         })?;
 
         let device_id = meta.dev();
-        let quarantine_dir = canonical_root.join(".root_quarantine");
-        let journal_dir = canonical_root.join(".root_journal");
-        let journal_path = journal_dir.join("journal.jsonl");
 
         // Establish quarantine area with 0o700 permissions
-        fs::create_dir_all(&quarantine_dir).map_err(|e| RootError::Io {
-            path: quarantine_dir.clone(),
+        fs::create_dir_all(quarantine_dir).map_err(|e| RootError::Io {
+            path: quarantine_dir.to_path_buf(),
             source: e,
         })?;
-        fs::set_permissions(&quarantine_dir, fs::Permissions::from_mode(0o700)).map_err(|e| {
+        fs::set_permissions(quarantine_dir, fs::Permissions::from_mode(0o700)).map_err(|e| {
             RootError::Io {
-                path: quarantine_dir.clone(),
+                path: quarantine_dir.to_path_buf(),
                 source: e,
             }
         })?;
+        let canonical_quarantine = quarantine_dir.canonicalize().map_err(|e| RootError::Io {
+            path: quarantine_dir.to_path_buf(),
+            source: e,
+        })?;
+
+        let q_meta = fs::metadata(&canonical_quarantine).map_err(|e| RootError::Io {
+            path: canonical_quarantine.clone(),
+            source: e,
+        })?;
+        if q_meta.dev() != device_id {
+            return Err(RootError::CrossDeviceUnsupported {
+                source_dev: device_id,
+                dest_dev: q_meta.dev(),
+            });
+        }
 
         // Establish journal area with 0o700 permissions
-        fs::create_dir_all(&journal_dir).map_err(|e| RootError::Io {
-            path: journal_dir.clone(),
+        fs::create_dir_all(journal_dir).map_err(|e| RootError::Io {
+            path: journal_dir.to_path_buf(),
             source: e,
         })?;
-        fs::set_permissions(&journal_dir, fs::Permissions::from_mode(0o700)).map_err(|e| {
+        fs::set_permissions(journal_dir, fs::Permissions::from_mode(0o700)).map_err(|e| {
             RootError::Io {
-                path: journal_dir.clone(),
+                path: journal_dir.to_path_buf(),
                 source: e,
             }
         })?;
+        let canonical_journal = journal_dir.canonicalize().map_err(|e| RootError::Io {
+            path: journal_dir.to_path_buf(),
+            source: e,
+        })?;
+        let journal_path = canonical_journal.join("journal.jsonl");
 
         Ok(Self {
-            root_path: root.to_path_buf(),
+            root_path: scope_root.to_path_buf(),
             canonical_root,
-            quarantine_dir,
-            journal_dir,
+            quarantine_dir: canonical_quarantine,
+            journal_dir: canonical_journal,
             journal_path,
             device_id,
             operator_uid,

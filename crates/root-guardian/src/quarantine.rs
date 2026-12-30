@@ -6,7 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{crypto::sha256_file, sandbox::FixtureSandbox};
+use crate::{
+    crypto::sha256_file,
+    journal::{JournalRecord, RecoveryJournal},
+    sandbox::FixtureSandbox,
+    transaction::TransactionState,
+};
 
 /// Quarantine staging store managing isolated artifact relocation.
 pub struct QuarantineStore;
@@ -157,5 +162,107 @@ impl QuarantineStore {
         }
 
         Ok(())
+    }
+
+    /// Permanently removes a verified file strictly from within the quarantine staging vault.
+    ///
+    /// Enforces four preconditions prior to unlinking:
+    /// 1. Latest journal state for `transaction_id` is `TransactionState::Verified`.
+    /// 2. The quarantined file's canonical parent matches `sandbox.quarantine_dir()`.
+    /// 3. The quarantined target is not a symbolic link.
+    /// 4. If a SHA-256 digest was recorded, the file's current hash matches before unlinking.
+    pub fn purge_quarantined_resource(
+        sandbox: &FixtureSandbox,
+        journal: &mut RecoveryJournal,
+        transaction_id: &str,
+    ) -> Result<JournalRecord> {
+        let latest =
+            journal
+                .find_latest(transaction_id)?
+                .ok_or_else(|| RootError::TransactionFailed {
+                    tx_id: transaction_id.to_string(),
+                    reason: "No journal record found for transaction".into(),
+                })?;
+
+        if latest.state != TransactionState::Verified {
+            return Err(RootError::InvalidStateTransition {
+                from: format!("{:?}", latest.state),
+                to: "Purged".into(),
+            });
+        }
+
+        let quarantine_path =
+            latest
+                .quarantine_path
+                .as_ref()
+                .ok_or_else(|| RootError::TransactionFailed {
+                    tx_id: transaction_id.to_string(),
+                    reason: "Journal record is missing quarantine path".into(),
+                })?;
+
+        let q_parent = quarantine_path
+            .parent()
+            .and_then(|p| p.canonicalize().ok())
+            .ok_or_else(|| RootError::SandboxViolation {
+                path: quarantine_path.clone(),
+                sandbox_root: sandbox.quarantine_dir().to_path_buf(),
+            })?;
+
+        if q_parent != sandbox.quarantine_dir() {
+            return Err(RootError::SandboxViolation {
+                path: quarantine_path.clone(),
+                sandbox_root: sandbox.quarantine_dir().to_path_buf(),
+            });
+        }
+
+        let meta = fs::symlink_metadata(quarantine_path).map_err(|e| RootError::Io {
+            path: quarantine_path.clone(),
+            source: e,
+        })?;
+        if meta.is_symlink() {
+            return Err(RootError::PolicyViolation {
+                reason: "Refusing to purge symbolic link inside quarantine staging".into(),
+            });
+        }
+
+        if let Some(ref expected_sha) = latest.sha256 {
+            let actual_sha = sha256_file(quarantine_path)?;
+            if actual_sha != *expected_sha {
+                return Err(RootError::IntegrityVerificationFailed {
+                    path: quarantine_path.clone(),
+                    reason: format!(
+                        "Quarantine integrity mismatch before purge: '{}' != '{}'",
+                        actual_sha, expected_sha
+                    ),
+                });
+            }
+        }
+
+        fs::remove_file(quarantine_path).map_err(|e| RootError::Io {
+            path: quarantine_path.clone(),
+            source: e,
+        })?;
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+
+        let purge_record = JournalRecord {
+            transaction_id: transaction_id.to_string(),
+            timestamp_epoch_secs: now,
+            state: TransactionState::Purged,
+            original_path: latest.original_path,
+            quarantine_path: Some(quarantine_path.clone()),
+            device_id: latest.device_id,
+            inode: latest.inode,
+            size_bytes: latest.size_bytes,
+            sha256: latest.sha256,
+            reason: "Explicitly purged from quarantine staging after verification".into(),
+            failure_reason: None,
+        };
+        journal.append(&purge_record)?;
+
+        Ok(purge_record)
     }
 }
