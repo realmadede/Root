@@ -16,6 +16,10 @@ impl RootGtkApplication {
             .build();
 
         app.connect_startup(|app| {
+            gtk4::glib::set_application_name("Root");
+            gtk4::glib::set_prgname(Some("io.github.realmadede.Root"));
+            gtk4::Window::set_default_icon_name("io.github.realmadede.Root");
+
             // Setup keyboard accelerators adhering to Designing-Skills:
             // Keyboard actions must switch immediately without transition delay.
             app.set_accels_for_action("app.overview", &["<Control>1"]);

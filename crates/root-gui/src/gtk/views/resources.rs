@@ -42,12 +42,20 @@ pub fn build_resources_view_interactive(
     let page = adw::PreferencesPage::new();
     let groups = vm.artifact_groups();
 
-    // 1. Summary Header
-    let count_group = adw::PreferencesGroup::new();
-    count_group.set_title(&escape_markup("Audit & Cleanup"));
-    count_group.set_description(Some(
-        "Logical artifact groups (agent scratchpads, package caches, build trees) sorted by disk footprint",
-    ));
+    if groups.is_empty() {
+        let status = adw::StatusPage::builder()
+            .icon_name("folder-saved-search-symbolic")
+            .title("No Artifacts Audited Yet")
+            .description(escape_markup(
+                "Click Audit Agents & Caches on Overview or Scan Folder in the top bar to audit your workstation.",
+            ))
+            .vexpand(true)
+            .build();
+        let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        wrapper.set_vexpand(true);
+        wrapper.append(&status);
+        return wrapper.upcast();
+    }
 
     let total_bytes: u64 = groups
         .iter()
@@ -55,45 +63,26 @@ pub fn build_resources_view_interactive(
         .sum();
     let reclaimable_count = groups.iter().filter(|g| g.is_quarantinable).count();
 
-    let count_row = adw::ActionRow::new();
-    count_row.set_title("Audited Artifact Groups");
-    count_row.set_subtitle(&format!(
-        "{} logical group(s) ({} raw entries) | {} eligible for Quarantine | Total: {}",
+    // 1. Compact Toolbar (Summary + Inline Search & Category Filter)
+    let filter_group = adw::PreferencesGroup::new();
+    filter_group.set_title(&escape_markup("Audited Artifacts"));
+    filter_group.set_description(Some(&format!(
+        "{} logical group(s) ({} raw entries) | {} reclaimable | Total: {}",
         groups.len(),
         vm.total_unfiltered_count(),
         reclaimable_count,
         format_bytes_tabular(total_bytes)
-    ));
-    let count_badge = gtk4::Label::new(Some(&format!("{}", groups.len())));
-    count_badge.add_css_class("numeric");
-    count_row.add_suffix(&count_badge);
-    count_group.add(&count_row);
-    page.add(&count_group);
+    )));
 
-    if groups.is_empty() {
-        let status_group = adw::PreferencesGroup::new();
-        let empty_row = adw::ActionRow::new();
-        empty_row.set_title("No Artifacts Audited Yet");
-        empty_row.set_subtitle(&escape_markup(
-            "Click 'Audit Agents & Caches' on Overview or the Search icon in the top bar to scan a workspace.",
-        ));
-        status_group.add(&empty_row);
-        page.add(&status_group);
-        return page.upcast();
-    }
+    let toolbar_row = adw::ActionRow::new();
+    toolbar_row.set_title("Filter");
 
-    // 2. Filter & Search Controls
-    let filter_group = adw::PreferencesGroup::new();
-    filter_group.set_title(&escape_markup("Filter & Search"));
+    let ctrl_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    ctrl_box.set_valign(gtk4::Align::Center);
 
     let search_entry = gtk4::SearchEntry::new();
-    search_entry.set_placeholder_text(Some("Search by path, agent, tool, or rule..."));
-    search_entry.set_hexpand(true);
-
-    let search_row = adw::ActionRow::new();
-    search_row.set_title("Search");
-    search_row.add_suffix(&search_entry);
-    filter_group.add(&search_row);
+    search_entry.set_placeholder_text(Some("Search path, agent, or rule..."));
+    search_entry.set_width_chars(24);
 
     let category_dropdown = gtk4::DropDown::from_strings(&[
         "All Artifacts",
@@ -104,18 +93,14 @@ pub fn build_resources_view_interactive(
         "Strictly Protected",
     ]);
 
-    let cat_row = adw::ActionRow::new();
-    cat_row.set_title("Category Filter");
-    cat_row.add_suffix(&category_dropdown);
-    filter_group.add(&cat_row);
+    ctrl_box.append(&search_entry);
+    ctrl_box.append(&category_dropdown);
+    toolbar_row.add_suffix(&ctrl_box);
+    filter_group.add(&toolbar_row);
     page.add(&filter_group);
 
-    // 3. Grouped Artifact ExpanderRows
+    // 2. Grouped Artifact ExpanderRows
     let list_group = adw::PreferencesGroup::new();
-    list_group.set_title("Discovered Artifacts");
-    list_group.set_description(Some(
-        "Expand any artifact for rule provenance and safety details, or Quarantine directly",
-    ));
 
     struct GroupFilterRow {
         row: adw::ExpanderRow,

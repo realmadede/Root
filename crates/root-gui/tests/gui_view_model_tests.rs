@@ -748,6 +748,8 @@ fn test_26_native_gtk_component_construction_and_navigation() {
         &controller.settings_vm,
         Some(root_gui::gtk::views::SettingsCallbacks {
             on_theme_changed: std::rc::Rc::new(|_| {}),
+            on_budget_changed: std::rc::Rc::new(|_, _, _| {}),
+            on_show_about: std::rc::Rc::new(|| {}),
         }),
     );
     let resources_interactive_w = root_gui::gtk::views::build_resources_view_interactive(

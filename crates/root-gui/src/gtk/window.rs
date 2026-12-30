@@ -27,15 +27,41 @@ use crate::model::navigation::NavigationItem;
 #[cfg(feature = "gtk")]
 use crate::model::state::ScanExecutionState;
 
-/// Helper constructing a standardized navigation sidebar row with icon, title, and shortcut.
+/// Embedded full-color Root SVG brand logo (split macOS Disk + Rust Gear).
+#[cfg(feature = "gtk")]
+const ROOT_LOGO_SVG: &[u8] = include_bytes!("../../../../data/icons/io.github.realmadede.Root.svg");
+
+/// Renders the embedded SVG logo into a crisp GTK texture at the requested pixel size.
+#[cfg(feature = "gtk")]
+fn load_brand_logo_texture(pixel_size: i32) -> Option<gtk4::gdk::Texture> {
+    let loader = gtk4::gdk_pixbuf::PixbufLoader::new();
+    loader.set_size(pixel_size, pixel_size);
+    loader.write(ROOT_LOGO_SVG).ok()?;
+    loader.close().ok()?;
+    let pixbuf = loader.pixbuf()?;
+    Some(gtk4::gdk::Texture::for_pixbuf(&pixbuf))
+}
+
+/// Formats a GTK accelerator string like `"<Control>1"` as `"Ctrl+1"` for tooltips.
+#[cfg(feature = "gtk")]
+fn human_shortcut(accel: &str) -> String {
+    accel.replace("<Control>", "Ctrl+")
+}
+
+/// Helper constructing a clean navigation sidebar row with icon, title, and shortcut tooltip.
 #[cfg(feature = "gtk")]
 fn build_nav_row(item: NavigationItem) -> gtk4::ListBoxRow {
     let row = gtk4::ListBoxRow::new();
     row.set_widget_name(item.page_id());
+    row.set_tooltip_text(Some(&format!(
+        "{} ({})",
+        item.title(),
+        human_shortcut(item.accelerator())
+    )));
 
     let h_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-    h_box.set_margin_top(6);
-    h_box.set_margin_bottom(6);
+    h_box.set_margin_top(7);
+    h_box.set_margin_bottom(7);
     h_box.set_margin_start(12);
     h_box.set_margin_end(12);
 
@@ -46,14 +72,8 @@ fn build_nav_row(item: NavigationItem) -> gtk4::ListBoxRow {
     label.set_xalign(0.0);
     label.set_hexpand(true);
 
-    let shortcut_hint = gtk4::Label::new(Some(item.accelerator()));
-    shortcut_hint.add_css_class("dim-label");
-    shortcut_hint.add_css_class("caption");
-    shortcut_hint.set_xalign(1.0);
-
     h_box.append(&icon);
     h_box.append(&label);
-    h_box.append(&shortcut_hint);
 
     row.set_child(Some(&h_box));
     row
@@ -162,6 +182,7 @@ fn populate_overview_container(
     controller: &Rc<RefCell<RootAppController>>,
     toast_overlay: &adw::ToastOverlay,
     window: &adw::ApplicationWindow,
+    on_open_audit: Rc<dyn Fn()>,
 ) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
@@ -194,6 +215,7 @@ fn populate_overview_container(
         on_scan_folder: Rc::new(move || {
             open_folder_scan_dialog(&win_folder, &ctrl_folder, &toast_folder);
         }),
+        on_open_audit,
     };
 
     container.append(&build_overview_view_interactive(
@@ -574,6 +596,7 @@ fn populate_settings_container(
     container: &gtk4::Box,
     controller: &Rc<RefCell<RootAppController>>,
     toast_overlay: &adw::ToastOverlay,
+    window: &adw::ApplicationWindow,
 ) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
@@ -583,6 +606,15 @@ fn populate_settings_container(
     let ctrl_theme = controller.clone();
     let box_theme = container.clone();
     let toast_theme = toast_overlay.clone();
+    let win_theme = window.clone();
+
+    let ctrl_budget = controller.clone();
+    let box_budget = container.clone();
+    let toast_budget = toast_overlay.clone();
+    let win_budget = window.clone();
+
+    let win_about = window.clone();
+    let vm_about = vm_snapshot.clone();
 
     let callbacks = SettingsCallbacks {
         on_theme_changed: Rc::new(move |theme| {
@@ -591,12 +623,52 @@ fn populate_settings_container(
                 ctrl.settings_vm.set_theme(theme);
                 ctrl.settings_vm.save_to_disk()
             };
-            populate_settings_container(&box_theme, &ctrl_theme, &toast_theme);
+            populate_settings_container(&box_theme, &ctrl_theme, &toast_theme, &win_theme);
             let msg = match save_res {
                 Ok(()) => "Appearance preference saved".to_string(),
                 Err(e) => format!("Theme applied (save warning: {})", e),
             };
             toast_theme.add_toast(adw::Toast::new(&msg));
+        }),
+        on_budget_changed: Rc::new(move |depth, entries, timeout| {
+            let save_res = {
+                let mut ctrl = ctrl_budget.borrow_mut();
+                match ctrl
+                    .settings_vm
+                    .set_inspection_budgets(depth, entries, timeout)
+                {
+                    Ok(()) => ctrl.settings_vm.save_to_disk(),
+                    Err(e) => Err(e.to_string()),
+                }
+            };
+            populate_settings_container(&box_budget, &ctrl_budget, &toast_budget, &win_budget);
+            let msg = match save_res {
+                Ok(()) => format!(
+                    "Audit profile saved (depth {}, max {} entries, {}s)",
+                    depth, entries, timeout
+                ),
+                Err(e) => format!("Cannot save audit profile: {}", e),
+            };
+            toast_budget.add_toast(adw::Toast::new(&msg));
+        }),
+        on_show_about: Rc::new(move || {
+            let mut builder = gtk4::AboutDialog::builder()
+                .transient_for(&win_about)
+                .modal(true)
+                .program_name(vm_about.app_name)
+                .version(vm_about.app_version)
+                .website(vm_about.repository_url)
+                .website_label("GitHub Repository")
+                .license_type(gtk4::License::MitX11)
+                .comments(
+                    "Deterministic disk, memory, and AI coding agent hygiene for Linux — rootless, reversible, and 100% offline.",
+                );
+            if let Some(tex) = load_brand_logo_texture(128) {
+                builder = builder.logo(&tex);
+            } else {
+                builder = builder.logo_icon_name("io.github.realmadede.Root");
+            }
+            builder.build().present();
         }),
     };
 
@@ -651,8 +723,15 @@ pub fn build_and_present_window(app: &adw::Application) {
     sidebar_header.add_css_class("flat");
 
     let branding_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    let app_icon = gtk4::Image::from_icon_name("drive-harddisk-symbolic");
-    app_icon.set_pixel_size(18);
+    let app_icon = if let Some(tex) = load_brand_logo_texture(44) {
+        let img = gtk4::Image::from_paintable(Some(&tex));
+        img.set_pixel_size(22);
+        img
+    } else {
+        let img = gtk4::Image::from_icon_name("io.github.realmadede.Root");
+        img.set_pixel_size(22);
+        img
+    };
     let app_title = gtk4::Label::new(Some("Root"));
     app_title.add_css_class("title");
     app_title.add_css_class("heading");
@@ -694,27 +773,10 @@ pub fn build_and_present_window(app: &adw::Application) {
     let bottom_list = gtk4::ListBox::new();
     bottom_list.add_css_class("navigation-sidebar");
     bottom_list.set_selection_mode(gtk4::SelectionMode::Single);
+    bottom_list.set_margin_bottom(8);
     let settings_row = build_nav_row(NavigationItem::Settings);
     bottom_list.append(&settings_row);
     sidebar_box.append(&bottom_list);
-
-    let footer_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    footer_box.set_margin_top(8);
-    footer_box.set_margin_bottom(12);
-    footer_box.set_margin_start(12);
-    footer_box.set_margin_end(12);
-
-    let badge = gtk4::Label::new(Some("GUARDIAN"));
-    badge.add_css_class("tag");
-    badge.add_css_class("success");
-
-    let status_lbl = gtk4::Label::new(Some("Quarantine-First"));
-    status_lbl.add_css_class("dim-label");
-    status_lbl.set_xalign(0.0);
-
-    footer_box.append(&badge);
-    footer_box.append(&status_lbl);
-    sidebar_box.append(&footer_box);
 
     root_box.append(&sidebar_box);
 
@@ -743,8 +805,8 @@ pub fn build_and_present_window(app: &adw::Application) {
     refresh_btn.set_tooltip_text(Some("Refresh telemetry and process table (Ctrl+R / F5)"));
     content_header.pack_start(&refresh_btn);
 
-    let scan_btn = gtk4::Button::from_icon_name("system-search-symbolic");
-    scan_btn.set_tooltip_text(Some("Select workspace directory to audit"));
+    let scan_btn = gtk4::Button::from_icon_name("folder-open-symbolic");
+    scan_btn.set_tooltip_text(Some("Scan Folder..."));
     content_header.pack_end(&scan_btn);
 
     content_box.append(&content_header);
@@ -856,21 +918,6 @@ pub fn build_and_present_window(app: &adw::Application) {
     settings_page.append(&settings_switcher);
     settings_page.append(&settings_stack);
 
-    // Populate all 5 views
-    populate_overview_container(&overview_container, &controller, &toast_overlay, &window);
-    populate_resources_container(
-        &resources_container,
-        &vault_container,
-        &controller,
-        &toast_overlay,
-        &window,
-    );
-    populate_vault_container(&vault_container, &toast_overlay, &window);
-    populate_processes_container(&processes_container, &controller, &toast_overlay, &window);
-    populate_activity_container(&activity_container, &controller, &toast_overlay);
-    populate_settings_container(&prefs_container, &controller, &toast_overlay);
-    populate_schedule_container(&schedule_container, &controller, &toast_overlay);
-
     view_stack.add_named(
         &overview_container,
         Some(NavigationItem::Overview.page_id()),
@@ -931,6 +978,32 @@ pub fn build_and_present_window(app: &adw::Application) {
             sync_flag.set(false);
         })
     };
+
+    let open_audit_tab: Rc<dyn Fn()> = {
+        let sp = switch_page.clone();
+        Rc::new(move || sp(NavigationItem::Resources))
+    };
+
+    // Populate all 5 views
+    populate_overview_container(
+        &overview_container,
+        &controller,
+        &toast_overlay,
+        &window,
+        open_audit_tab.clone(),
+    );
+    populate_resources_container(
+        &resources_container,
+        &vault_container,
+        &controller,
+        &toast_overlay,
+        &window,
+    );
+    populate_vault_container(&vault_container, &toast_overlay, &window);
+    populate_processes_container(&processes_container, &controller, &toast_overlay, &window);
+    populate_activity_container(&activity_container, &controller, &toast_overlay);
+    populate_settings_container(&prefs_container, &controller, &toast_overlay, &window);
+    populate_schedule_container(&schedule_container, &controller, &toast_overlay);
 
     {
         let switcher = switch_page.clone();
@@ -1002,10 +1075,11 @@ pub fn build_and_present_window(app: &adw::Application) {
         let sched_box = schedule_container.clone();
         let toast_c = toast_overlay.clone();
         let win_c = window.clone();
+        let open_audit_r = open_audit_tab.clone();
 
         refresh_btn.connect_clicked(move |_| {
             ctrl_c.borrow_mut().refresh_all();
-            populate_overview_container(&ov_box, &ctrl_c, &toast_c, &win_c);
+            populate_overview_container(&ov_box, &ctrl_c, &toast_c, &win_c, open_audit_r.clone());
             populate_processes_container(&proc_box, &ctrl_c, &toast_c, &win_c);
             populate_vault_container(&vault_box, &toast_c, &win_c);
             populate_schedule_container(&sched_box, &ctrl_c, &toast_c);
@@ -1035,6 +1109,7 @@ pub fn build_and_present_window(app: &adw::Application) {
         let banner_c = progress_banner;
         let bar_c = scan_bar;
         let lbl_c = scan_lbl;
+        let open_audit_t = open_audit_tab;
 
         glib::timeout_add_local(Duration::from_millis(200), move || {
             let (
@@ -1099,7 +1174,13 @@ pub fn build_and_present_window(app: &adw::Application) {
             }
 
             if let Some(items_count) = scan_completed {
-                populate_overview_container(&ov_box, &ctrl_c, &toast_c, &win_c);
+                populate_overview_container(
+                    &ov_box,
+                    &ctrl_c,
+                    &toast_c,
+                    &win_c,
+                    open_audit_t.clone(),
+                );
                 populate_resources_container(&res_box, &vault_box, &ctrl_c, &toast_c, &win_c);
                 populate_vault_container(&vault_box, &toast_c, &win_c);
                 let groups_count = ctrl_c.borrow().resources_vm.artifact_groups().len();

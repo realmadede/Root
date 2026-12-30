@@ -5,7 +5,6 @@ use libadwaita as adw;
 #[cfg(feature = "gtk")]
 use libadwaita::prelude::*;
 
-use crate::model::presentation::escape_markup;
 use crate::view_model::ScheduleViewModel;
 #[cfg(feature = "gtk")]
 use root_core::model::ScheduleInterval;
@@ -67,13 +66,6 @@ pub fn build_schedule_view_interactive(
     next_row.set_subtitle(next_text);
     config_group.add(&next_row);
 
-    let budget_row = adw::ActionRow::new();
-    budget_row.set_title(&escape_markup("Resource Limits & Hardening"));
-    budget_row.set_subtitle(
-        "Timeout: 60s | Max Entries: 50,000 | Max Depth: 16 | Battery Aware: Yes | No root/sudo",
-    );
-    config_group.add(&budget_row);
-
     let controls_row = adw::ActionRow::new();
     controls_row.set_title("Schedule Controls");
     controls_row
@@ -125,13 +117,6 @@ pub fn build_schedule_view_interactive(
     ctrl_box.append(&toggle_btn);
     controls_row.add_suffix(&ctrl_box);
     config_group.add(&controls_row);
-
-    let cli_row = adw::ActionRow::new();
-    cli_row.set_title("CLI Schedule Management");
-    cli_row.set_subtitle(&escape_markup(
-        "Enable timer: 'root schedule enable --targets <path>' | Disable: 'root schedule disable' | Status: 'root schedule status'",
-    ));
-    config_group.add(&cli_row);
 
     page.add(&config_group);
 

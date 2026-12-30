@@ -113,11 +113,6 @@ pub fn build_activity_view_interactive(
     controls_row.add_suffix(&btn_box);
     header_group.add(&controls_row);
 
-    let cli_row = adw::ActionRow::new();
-    cli_row.set_title("CLI Activity Monitoring");
-    cli_row.set_subtitle("Foreground terminal monitoring: 'root monitor --memory --processes'");
-    header_group.add(&cli_row);
-
     page.add(&header_group);
 
     let events_group = adw::PreferencesGroup::new();

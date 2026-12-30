@@ -63,51 +63,57 @@ pub fn build_vault_view(entries: &[VaultEntry], callbacks: Option<VaultCallbacks
     page.add(&summary_group);
 
     // 2. Quarantined Transactions List
+    if entries.is_empty() {
+        let status = adw::StatusPage::builder()
+            .icon_name("user-trash-symbolic")
+            .title("Quarantine Vault Is Empty")
+            .description(
+                "Quarantined scratchpads, package caches, and build trees appear here for safe Undo or permanent Purge.",
+            )
+            .vexpand(true)
+            .build();
+        let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        wrapper.set_vexpand(true);
+        wrapper.append(&status);
+        return wrapper.upcast();
+    }
+
     let list_group = adw::PreferencesGroup::new();
     list_group.set_title("Quarantined Transactions");
 
-    if entries.is_empty() {
-        let empty_row = adw::ActionRow::new();
-        empty_row.set_title("Quarantine Vault Is Empty");
-        empty_row.set_subtitle(
-            "Quarantined agent scratchpads, package caches, and build trees appear here for safe Undo or permanent Purge.",
-        );
-        list_group.add(&empty_row);
-    } else {
-        for entry in entries.iter().take(100) {
-            let row = adw::ActionRow::new();
-            row.set_title(&escape_markup(&format_path_middle(
-                &entry.original_path,
-                55,
-            )));
-            row.set_subtitle(&escape_markup(&format!(
-                "TX: {} | Size: {}",
-                entry.transaction_id,
-                format_bytes_tabular(entry.size_bytes)
-            )));
+    for entry in entries.iter().take(100) {
+        let row = adw::ActionRow::new();
+        row.set_title(&escape_markup(&format_path_middle(
+            &entry.original_path,
+            55,
+        )));
+        row.set_subtitle(&escape_markup(&format!(
+            "TX: {} | Size: {}",
+            entry.transaction_id,
+            format_bytes_tabular(entry.size_bytes)
+        )));
 
-            if let Some(ref cb) = callbacks {
-                let btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-                btn_box.set_valign(gtk4::Align::Center);
+        if let Some(ref cb) = callbacks {
+            let btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+            btn_box.set_valign(gtk4::Align::Center);
 
-                let undo_btn = gtk4::Button::with_label("Undo");
-                undo_btn.add_css_class("suggested-action");
-                let on_u = cb.on_undo.clone();
-                let tx_u = entry.transaction_id.clone();
-                undo_btn.connect_clicked(move |_| on_u(tx_u.clone()));
+            let undo_btn = gtk4::Button::with_label("Undo");
+            undo_btn.add_css_class("suggested-action");
+            let on_u = cb.on_undo.clone();
+            let tx_u = entry.transaction_id.clone();
+            undo_btn.connect_clicked(move |_| on_u(tx_u.clone()));
 
-                let purge_btn = gtk4::Button::with_label("Purge");
-                let on_p = cb.on_purge.clone();
-                let tx_p = entry.transaction_id.clone();
-                purge_btn.connect_clicked(move |_| on_p(tx_p.clone()));
+            let purge_btn = gtk4::Button::with_label("Purge");
+            let on_p = cb.on_purge.clone();
+            let tx_p = entry.transaction_id.clone();
+            purge_btn.connect_clicked(move |_| on_p(tx_p.clone()));
 
-                btn_box.append(&undo_btn);
-                btn_box.append(&purge_btn);
-                row.add_suffix(&btn_box);
-            }
-
-            list_group.add(&row);
+            btn_box.append(&undo_btn);
+            btn_box.append(&purge_btn);
+            row.add_suffix(&btn_box);
         }
+
+        list_group.add(&row);
     }
 
     page.add(&list_group);

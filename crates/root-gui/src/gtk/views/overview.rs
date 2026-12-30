@@ -16,6 +16,7 @@ use std::rc::Rc;
 pub struct OverviewCallbacks {
     pub on_audit_defaults: Rc<dyn Fn()>,
     pub on_scan_folder: Rc<dyn Fn()>,
+    pub on_open_audit: Rc<dyn Fn()>,
 }
 
 #[cfg(feature = "gtk")]
@@ -253,7 +254,7 @@ pub fn build_overview_view_interactive(
             let top_group = adw::PreferencesGroup::new();
             top_group.set_title("Top Reclaimable Artifacts");
             top_group.set_description(Some(
-                "Largest eligible scratchpads, caches, and build trees — open Audit & Cleanup to quarantine",
+                "Largest eligible scratchpads, caches, and build trees",
             ));
             for g in reclaimable {
                 let row = adw::ActionRow::new();
@@ -262,11 +263,25 @@ pub fn build_overview_view_interactive(
                     "{} | Rule: {} | {} entries",
                     g.target_name, g.rule_id, g.entry_count
                 )));
+
+                let suffix_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+                suffix_box.set_valign(gtk4::Align::Center);
+
                 let sz = gtk4::Label::new(Some(&format_bytes_tabular(
                     g.total_allocated_bytes.max(g.total_apparent_bytes),
                 )));
                 sz.add_css_class("numeric");
-                row.add_suffix(&sz);
+                suffix_box.append(&sz);
+
+                if let Some(ref cb) = callbacks {
+                    let review_btn = gtk4::Button::with_label("Review");
+                    review_btn.add_css_class("flat");
+                    let on_open = cb.on_open_audit.clone();
+                    review_btn.connect_clicked(move |_| on_open());
+                    suffix_box.append(&review_btn);
+                }
+
+                row.add_suffix(&suffix_box);
                 top_group.add(&row);
             }
             page.add(&top_group);
@@ -274,40 +289,6 @@ pub fn build_overview_view_interactive(
     }
 
     page.add(&agent_group);
-
-    // 5. Operational Status & Safety
-    let status_group = adw::PreferencesGroup::new();
-    status_group.set_title("Operational Governance");
-
-    let mode_row = adw::ActionRow::new();
-    mode_row.set_title("Operating Modes");
-    let mode_sub = format!(
-        "Mode A: {} | Mode B (Schedule): {} | Mode C (Monitor): {}",
-        vm.mode_a_status,
-        if vm.mode_b_enabled {
-            "Active"
-        } else {
-            "Disabled"
-        },
-        if vm.mode_c_active {
-            "Active"
-        } else {
-            "Inactive"
-        }
-    );
-    mode_row.set_subtitle(&mode_sub);
-    status_group.add(&mode_row);
-
-    let safety_row = adw::ActionRow::new();
-    safety_row.set_title("Safety Policy");
-    safety_row.set_subtitle(vm.safety_guarantee);
-    let safety_badge = gtk4::Label::new(Some("GUARDIAN"));
-    safety_badge.add_css_class("tag");
-    safety_badge.add_css_class("success");
-    safety_row.add_suffix(&safety_badge);
-    status_group.add(&safety_row);
-
-    page.add(&status_group);
 
     page.upcast()
 }
