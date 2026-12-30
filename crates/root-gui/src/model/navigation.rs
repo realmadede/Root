@@ -39,11 +39,11 @@ impl NavigationItem {
     /// Returns the descriptive subtitle for this view in the content header.
     pub fn subtitle(&self) -> &'static str {
         match self {
-            Self::Overview => "Disk, Memory & Agent Footprint Command Center",
-            Self::Resources => "Grouped Agent Scratchpads, Package Caches & Build Trees",
-            Self::Vault => "Reversible Quarantine Staging, Undo & Vault Purge",
-            Self::Processes => "Workstation Processes (PSS/USS, Stop Orphan) & Live Mode C",
-            Self::Settings => "Theme Preferences, Mode B Timers & Guardian Invariants",
+            Self::Overview => "Disk, memory, and workspace health",
+            Self::Resources => "Agent scratchpads, package caches, and build trees",
+            Self::Vault => "Quarantined items with Undo and Purge",
+            Self::Processes => "Running processes and live activity",
+            Self::Settings => "Appearance, scan profile, and schedule",
         }
     }
 

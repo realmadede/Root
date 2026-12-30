@@ -27,24 +27,21 @@ pub fn build_activity_view_interactive(
     let page = adw::PreferencesPage::new();
 
     let header_group = adw::PreferencesGroup::new();
-    header_group.set_title("Live Activity Monitoring (Mode C)");
-    header_group.set_description(Some(
-        "Lightweight, read-only observation of filesystem and process activity during active development",
-    ));
+    header_group.set_title("Live Activity");
+    header_group.set_description(Some("Watch filesystem and process changes in real time"));
 
     let status_row = adw::ActionRow::new();
-    status_row.set_title("Monitoring Session State");
+    status_row.set_title("Monitoring");
     let (status_text, status_class) = match vm.session_state {
-        MonitorSessionState::Running => ("RUNNING", "success"),
-        MonitorSessionState::Degraded => ("DEGRADED", "warning"),
-        MonitorSessionState::Starting | MonitorSessionState::Created => ("STARTING", "info"),
-        MonitorSessionState::Stopping => ("STOPPING", "warning"),
-        MonitorSessionState::Stopped => ("STOPPED (Disabled by default)", "dim-label"),
-        MonitorSessionState::Failed => ("FAILED", "error"),
+        MonitorSessionState::Running => ("Running", "success"),
+        MonitorSessionState::Degraded => ("Degraded", "warning"),
+        MonitorSessionState::Starting | MonitorSessionState::Created => ("Starting", "info"),
+        MonitorSessionState::Stopping => ("Stopping", "warning"),
+        MonitorSessionState::Stopped => ("Stopped", "dim-label"),
+        MonitorSessionState::Failed => ("Failed", "error"),
     };
     let sub = format!(
-        "State: {} | Queued Events: {}/{} | Scoped Paths: {}",
-        status_text,
+        "{}/{} events | {} watched path(s)",
         vm.recent_events.len(),
         vm.max_buffer_events,
         vm.approved_paths.len()
@@ -74,10 +71,7 @@ pub fn build_activity_view_interactive(
     }
 
     let controls_row = adw::ActionRow::new();
-    controls_row.set_title("Session Controls");
-    controls_row.set_subtitle(
-        "Start or stop read-only Mode C live monitoring; clear the local event buffer",
-    );
+    controls_row.set_title("Controls");
 
     let btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     btn_box.set_valign(gtk4::Align::Center);
@@ -116,14 +110,12 @@ pub fn build_activity_view_interactive(
     page.add(&header_group);
 
     let events_group = adw::PreferencesGroup::new();
-    events_group.set_title("Recent Activity Events (Bounded circular buffer)");
+    events_group.set_title("Recent Events");
 
     if vm.recent_events.is_empty() {
         let empty_row = adw::ActionRow::new();
-        empty_row.set_title("No Live Events Recorded");
-        empty_row.set_subtitle(
-            "Monitoring is disabled by default. Start a monitoring session to observe live filesystem events.",
-        );
+        empty_row.set_title("No Events Yet");
+        empty_row.set_subtitle("Start monitoring to see live filesystem and process events.");
         events_group.add(&empty_row);
     } else {
         for ev in vm.recent_events.iter().take(50) {

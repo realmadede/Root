@@ -92,17 +92,21 @@ pub fn build_processes_view_interactive(
     for proc in visible.iter().take(200) {
         let row = adw::ActionRow::new();
         row.set_title(&escape_markup(&format!("PID {} — {}", proc.pid, proc.name)));
-        let attr_display = proc
-            .attributed_tool
-            .as_deref()
-            .unwrap_or("Unattributed Process");
-        let sub = format!(
-            "State: {} | PSS: {} | USS: {} | {}",
-            proc.state_display(),
-            proc.pss_display(),
-            proc.uss_display(),
-            attr_display
-        );
+        let sub = match proc.attributed_tool.as_deref() {
+            Some(tool) => format!(
+                "{} | PSS: {} | USS: {} | {}",
+                proc.state_display(),
+                proc.pss_display(),
+                proc.uss_display(),
+                tool
+            ),
+            None => format!(
+                "{} | PSS: {} | USS: {}",
+                proc.state_display(),
+                proc.pss_display(),
+                proc.uss_display()
+            ),
+        };
         row.set_subtitle(&escape_markup(&sub));
 
         let rss_label = gtk4::Label::new(Some(&proc.rss_display()));
@@ -130,7 +134,13 @@ pub fn build_processes_view_interactive(
             }
         }
 
-        let search_text = format!("{} {} {}", proc.pid, proc.name, attr_display).to_lowercase();
+        let search_text = format!(
+            "{} {} {}",
+            proc.pid,
+            proc.name,
+            proc.attributed_tool.as_deref().unwrap_or("")
+        )
+        .to_lowercase();
         proc_rows.push(ProcRowItem {
             row: row.clone(),
             search_text,

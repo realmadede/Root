@@ -28,24 +28,17 @@ pub fn build_schedule_view_interactive(
     let page = adw::PreferencesPage::new();
 
     let config_group = adw::PreferencesGroup::new();
-    config_group.set_title("Mode B Scheduled Inspections");
-    config_group.set_description(Some(
-        "Periodic, read-only systemd user timer inspections without background daemons",
-    ));
+    config_group.set_title("Scheduled Scans");
+    config_group.set_description(Some("Run automatic scans using a systemd user timer"));
 
     let state_row = adw::ActionRow::new();
-    state_row.set_title("Schedule Status");
-    let state_text = if vm.enabled {
-        "ENABLED"
-    } else {
-        "DISABLED (Default)"
-    };
+    state_row.set_title("Status");
+    let state_text = if vm.enabled { "On" } else { "Off" };
     let state_sub = format!(
-        "Interval: {:?} | Profile: {:?} | systemd User: {}",
+        "{:?} | systemd user: {}",
         vm.interval,
-        vm.profile,
         if vm.systemd_available {
-            "Accessible"
+            "Available"
         } else {
             "Unavailable"
         }
@@ -58,18 +51,16 @@ pub fn build_schedule_view_interactive(
     config_group.add(&state_row);
 
     let next_row = adw::ActionRow::new();
-    next_row.set_title("Next Scheduled Execution");
+    next_row.set_title("Next Run");
     let next_text = vm
         .next_trigger_display
         .as_deref()
-        .unwrap_or("None scheduled (timer inactive)");
+        .unwrap_or("Not scheduled");
     next_row.set_subtitle(next_text);
     config_group.add(&next_row);
 
     let controls_row = adw::ActionRow::new();
-    controls_row.set_title("Schedule Controls");
-    controls_row
-        .set_subtitle("Configure periodic read-only inspection interval and explicit opt-in state");
+    controls_row.set_title("Interval");
 
     let ctrl_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     ctrl_box.set_valign(gtk4::Align::Center);
@@ -121,17 +112,12 @@ pub fn build_schedule_view_interactive(
     page.add(&config_group);
 
     let history_group = adw::PreferencesGroup::new();
-    history_group.set_title("Inspection History");
-    history_group.set_description(Some(
-        "Historical execution log records from systemd user timer",
-    ));
+    history_group.set_title("History");
 
     if vm.history_rows.is_empty() {
         let empty_row = adw::ActionRow::new();
-        empty_row.set_title("No Scheduled Inspections Recorded");
-        empty_row.set_subtitle(
-            "Scheduled inspections run periodically once explicitly enabled by the user.",
-        );
+        empty_row.set_title("No Past Runs");
+        empty_row.set_subtitle("Enable scheduled scans to record automatic run history here.");
         history_group.add(&empty_row);
     } else {
         for row in vm.history_rows.iter().take(20) {

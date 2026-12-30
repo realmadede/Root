@@ -489,7 +489,7 @@ fn populate_activity_container(
                 let mut ctrl = ctrl_toggle.borrow_mut();
                 if enable {
                     match ctrl.start_live_monitoring() {
-                        Ok(()) => "Live monitoring started (Mode C worker active)".to_string(),
+                        Ok(()) => "Live monitoring started".to_string(),
                         Err(err) => format!("Cannot start monitoring: {}", err),
                     }
                 } else {
@@ -661,7 +661,7 @@ fn populate_settings_container(
                 .website_label("GitHub Repository")
                 .license_type(gtk4::License::MitX11)
                 .comments(
-                    "Deterministic disk, memory, and AI coding agent hygiene for Linux — rootless, reversible, and 100% offline.",
+                    "Clean AI agent caches, build folders, and orphaned dev servers on Linux.",
                 );
             if let Some(tex) = load_brand_logo_texture(128) {
                 builder = builder.logo(&tex);
@@ -872,11 +872,7 @@ pub fn build_and_present_window(app: &adw::Application) {
         .add_titled(&processes_container, Some("proc_sub"), "Processes")
         .set_icon_name(Some("application-x-executable-symbolic"));
     runtime_stack
-        .add_titled(
-            &activity_container,
-            Some("live_sub"),
-            "Live Activity (Mode C)",
-        )
+        .add_titled(&activity_container, Some("live_sub"), "Live Activity")
         .set_icon_name(Some("utilities-system-monitor-symbolic"));
     let runtime_switcher = adw::ViewSwitcher::builder()
         .stack(&runtime_stack)
@@ -902,11 +898,7 @@ pub fn build_and_present_window(app: &adw::Application) {
         .add_titled(&prefs_container, Some("prefs_sub"), "Preferences")
         .set_icon_name(Some("emblem-system-symbolic"));
     settings_stack
-        .add_titled(
-            &schedule_container,
-            Some("sched_sub"),
-            "Scheduled Inspections (Mode B)",
-        )
+        .add_titled(&schedule_container, Some("sched_sub"), "Schedule")
         .set_icon_name(Some("alarm-symbolic"));
     let settings_switcher = adw::ViewSwitcher::builder()
         .stack(&settings_stack)

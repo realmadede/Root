@@ -69,10 +69,7 @@ pub fn build_overview_view_interactive(
     // 0. Quick Audit Command Bar
     if let Some(ref cb) = callbacks {
         let cta_group = adw::PreferencesGroup::new();
-        cta_group.set_title("Workstation Audit");
-        cta_group.set_description(Some(
-            "Scan installed AI coding agents, package caches, or any project workspace",
-        ));
+        cta_group.set_title("Quick Audit");
 
         let cta_row = adw::ActionRow::new();
         cta_row.set_title(&escape_markup("Audit Agents, Package Caches & Workspaces"));
@@ -101,8 +98,7 @@ pub fn build_overview_view_interactive(
 
     // 1. System Memory Group
     let mem_group = adw::PreferencesGroup::new();
-    mem_group.set_title("System Memory");
-    mem_group.set_description(Some("Host physical RAM and swap space distribution"));
+    mem_group.set_title("Memory");
 
     let ram_used = vm.total_ram_bytes.saturating_sub(vm.available_ram_bytes);
     let ram_row = adw::ActionRow::new();
@@ -134,10 +130,7 @@ pub fn build_overview_view_interactive(
 
     // 2. Kernel Pressure Stall Information
     let psi_group = adw::PreferencesGroup::new();
-    psi_group.set_title("Kernel PSI Memory Pressure");
-    psi_group.set_description(Some(
-        "Memory contention stall percentages across rolling windows",
-    ));
+    psi_group.set_title("Memory Pressure");
 
     let psi_row = adw::ActionRow::new();
     psi_row.set_title("Memory Pressure Stalls");
@@ -160,10 +153,7 @@ pub fn build_overview_view_interactive(
 
     // 3. Filesystem Capacity
     let fs_group = adw::PreferencesGroup::new();
-    fs_group.set_title("Filesystem Capacity");
-    fs_group.set_description(Some(
-        "Root partition storage capacity and inode availability",
-    ));
+    fs_group.set_title("Storage");
 
     let disk_used = vm
         .filesystem_capacity_bytes
@@ -185,20 +175,17 @@ pub fn build_overview_view_interactive(
 
     // 4. Agent Discovery Footprint
     let agent_group = adw::PreferencesGroup::new();
-    agent_group.set_title(&escape_markup("Coding Agent & Development Footprint"));
-    agent_group.set_description(Some(
-        "Resource audit across AI coding agents and development toolchains",
-    ));
+    agent_group.set_title(&escape_markup("Agent & Toolchain Footprint"));
 
     let summary_row = adw::ActionRow::new();
-    summary_row.set_title("Discovered Entities");
+    summary_row.set_title("Scanned Items");
     let summary_sub = format!(
-        "Detected Agents: {} | Active: {} | Total Findings: {}",
+        "Agents: {} | Active: {} | Findings: {}",
         vm.detected_agents_count, vm.active_agents_count, vm.total_resources_count
     );
     summary_row.set_subtitle(&summary_sub);
     let cand_label = gtk4::Label::new(Some(&format!(
-        "Upper Bound: {}",
+        "Reclaimable: {}",
         format_bytes_tabular(vm.potential_transient_bytes)
     )));
     cand_label.add_css_class("numeric");

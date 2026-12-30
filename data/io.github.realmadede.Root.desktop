@@ -9,4 +9,5 @@ Type=Application
 Categories=System;Monitor;
 Keywords=system;monitor;resources;agents;memory;disk;inspector;
 StartupNotify=true
+StartupWMClass=io.github.realmadede.Root
 X-Purism-FormFactor=Workstation;Mobile;

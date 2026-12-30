@@ -79,10 +79,8 @@ pub fn build_settings_view_interactive(
 
     // 2. Scan Profile (Real Editable Budgets Persisted to ~/.config/root/settings.json)
     let scan_group = adw::PreferencesGroup::new();
-    scan_group.set_title("Audit Profile");
-    scan_group.set_description(Some(
-        "Configures traversal depth, entry ceiling, and watchdog timeout for workspace audits",
-    ));
+    scan_group.set_title("Scan Profile");
+    scan_group.set_description(Some("Controls how deep and how long each scan runs"));
 
     let profile_row = adw::ActionRow::new();
     profile_row.set_title(&escape_markup("Scan Depth & Budget"));
