@@ -9,6 +9,40 @@ use crate::model::presentation::{escape_markup, format_bytes_tabular};
 use crate::view_model::OverviewViewModel;
 
 #[cfg(feature = "gtk")]
+fn build_usage_suffix(used: u64, total: u64) -> gtk4::Box {
+    let frac = if total == 0 {
+        0.0
+    } else {
+        (used as f64 / total as f64).clamp(0.0, 1.0)
+    };
+    let pct = frac * 100.0;
+
+    let hbox = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    hbox.set_valign(gtk4::Align::Center);
+
+    let bar = gtk4::ProgressBar::new();
+    bar.set_fraction(frac);
+    bar.set_width_request(140);
+    bar.set_valign(gtk4::Align::Center);
+    if pct >= 85.0 {
+        bar.add_css_class("error");
+    } else if pct >= 70.0 {
+        bar.add_css_class("warning");
+    } else {
+        bar.add_css_class("success");
+    }
+
+    let pct_lbl = gtk4::Label::new(Some(&format!("{:>5.1}%", pct)));
+    pct_lbl.add_css_class("numeric");
+    pct_lbl.set_width_chars(6);
+    pct_lbl.set_xalign(1.0);
+
+    hbox.append(&bar);
+    hbox.append(&pct_lbl);
+    hbox
+}
+
+#[cfg(feature = "gtk")]
 pub fn build_overview_view(vm: &OverviewViewModel) -> gtk4::Widget {
     let page = adw::PreferencesPage::new();
 
@@ -17,31 +51,30 @@ pub fn build_overview_view(vm: &OverviewViewModel) -> gtk4::Widget {
     mem_group.set_title("System Memory");
     mem_group.set_description(Some("Host physical RAM and swap space distribution"));
 
+    let ram_used = vm.total_ram_bytes.saturating_sub(vm.available_ram_bytes);
     let ram_row = adw::ActionRow::new();
     ram_row.set_title("Physical RAM");
     let ram_sub = format!(
-        "Available: {} | Free: {} | Cached: {}",
+        "Used: {} / {} | Available: {} | Cached: {}",
+        format_bytes_tabular(ram_used),
+        format_bytes_tabular(vm.total_ram_bytes),
         format_bytes_tabular(vm.available_ram_bytes),
-        format_bytes_tabular(vm.free_ram_bytes),
         format_bytes_tabular(vm.cached_ram_bytes)
     );
     ram_row.set_subtitle(&ram_sub);
-    let ram_label = gtk4::Label::new(Some(&format_bytes_tabular(vm.total_ram_bytes)));
-    ram_label.add_css_class("numeric");
-    ram_row.add_suffix(&ram_label);
+    ram_row.add_suffix(&build_usage_suffix(ram_used, vm.total_ram_bytes));
     mem_group.add(&ram_row);
 
     let swap_row = adw::ActionRow::new();
     swap_row.set_title("Swap Storage");
     let swap_sub = format!(
-        "Used: {} | Free: {}",
+        "Used: {} / {} | Free: {}",
         format_bytes_tabular(vm.swap_used_bytes),
+        format_bytes_tabular(vm.swap_total_bytes),
         format_bytes_tabular(vm.swap_free_bytes)
     );
     swap_row.set_subtitle(&swap_sub);
-    let swap_label = gtk4::Label::new(Some(&format_bytes_tabular(vm.swap_total_bytes)));
-    swap_label.add_css_class("numeric");
-    swap_row.add_suffix(&swap_label);
+    swap_row.add_suffix(&build_usage_suffix(vm.swap_used_bytes, vm.swap_total_bytes));
     mem_group.add(&swap_row);
 
     page.add(&mem_group);
@@ -79,17 +112,20 @@ pub fn build_overview_view(vm: &OverviewViewModel) -> gtk4::Widget {
         "Root partition storage capacity and inode availability",
     ));
 
+    let disk_used = vm
+        .filesystem_capacity_bytes
+        .saturating_sub(vm.filesystem_available_bytes);
     let cap_row = adw::ActionRow::new();
-    cap_row.set_title("Storage Space");
+    cap_row.set_title("Disk Space Usage");
     let cap_sub = format!(
-        "Available: {} | Free Inodes: {}",
+        "Used: {} / {} | Available: {} | Free Inodes: {}",
+        format_bytes_tabular(disk_used),
+        format_bytes_tabular(vm.filesystem_capacity_bytes),
         format_bytes_tabular(vm.filesystem_available_bytes),
         vm.filesystem_free_inodes
     );
     cap_row.set_subtitle(&cap_sub);
-    let cap_label = gtk4::Label::new(Some(&format_bytes_tabular(vm.filesystem_capacity_bytes)));
-    cap_label.add_css_class("numeric");
-    cap_row.add_suffix(&cap_label);
+    cap_row.add_suffix(&build_usage_suffix(disk_used, vm.filesystem_capacity_bytes));
     fs_group.add(&cap_row);
 
     page.add(&fs_group);
@@ -144,7 +180,8 @@ pub fn build_overview_view(vm: &OverviewViewModel) -> gtk4::Widget {
     let safety_row = adw::ActionRow::new();
     safety_row.set_title("Safety Policy");
     safety_row.set_subtitle(vm.safety_guarantee);
-    let safety_badge = gtk4::Label::new(Some("READ-ONLY"));
+    let safety_badge = gtk4::Label::new(Some("GUARDIAN"));
+    safety_badge.add_css_class("tag");
     safety_badge.add_css_class("success");
     safety_row.add_suffix(&safety_badge);
     status_group.add(&safety_row);

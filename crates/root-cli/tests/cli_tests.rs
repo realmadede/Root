@@ -610,3 +610,16 @@ fn test_24_scratchpad_directory_quarantine_undo_and_bulk_purge() {
         "Expected Purged record for scratchpad directory"
     );
 }
+
+// 25. Terminal bar graph and percentage helpers
+#[test]
+fn test_25_terminal_usage_bars_and_percentages() {
+    assert_eq!(terminal::usage_percent(0, 0), 0.0);
+    assert_eq!(terminal::usage_percent(50, 100), 50.0);
+    assert_eq!(terminal::usage_percent(200, 100), 100.0);
+
+    let bar_half = terminal::render_bar(50, 100, 10);
+    assert!(bar_half.contains("50.0%"));
+    assert!(bar_half.contains('\u{2588}'));
+    assert!(bar_half.contains('\u{2591}'));
+}

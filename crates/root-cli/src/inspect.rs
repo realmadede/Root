@@ -10,7 +10,7 @@ use root_platform::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-use crate::terminal::{format_bytes, format_percent, truncate_middle, Style};
+use crate::terminal::{format_bytes, format_percent, render_bar, truncate_middle, Style};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryInspectionReport {
@@ -321,6 +321,15 @@ pub fn run_inspect_storage(target_path: Option<PathBuf>, json_output: bool) -> R
 }
 
 fn render_storage_terminal(report: &StorageInspectionReport) {
+    let used_bytes = report
+        .filesystem_usage
+        .total_bytes
+        .saturating_sub(report.filesystem_usage.available_bytes);
+    let used_inodes = report
+        .filesystem_usage
+        .total_inodes
+        .saturating_sub(report.filesystem_usage.free_inodes);
+
     println!("================================================================================");
     println!(
         " {}",
@@ -329,6 +338,18 @@ fn render_storage_terminal(report: &StorageInspectionReport) {
     println!(" Target Path: {}", report.target_path);
     println!("================================================================================");
     println!("Filesystem Capacity (statvfs):");
+    println!(
+        "  Disk Space Usage      : {}  ({} / {})",
+        render_bar(used_bytes, report.filesystem_usage.total_bytes, 24),
+        format_bytes(used_bytes),
+        format_bytes(report.filesystem_usage.total_bytes)
+    );
+    println!(
+        "  Inode Allocation      : {}  ({} / {})",
+        render_bar(used_inodes, report.filesystem_usage.total_inodes, 24),
+        used_inodes,
+        report.filesystem_usage.total_inodes
+    );
     println!(
         "  Total Filesystem Size : {:>10} ({} bytes)",
         format_bytes(report.filesystem_usage.total_bytes),
