@@ -45,10 +45,8 @@ pub fn build_resources_view_interactive(
     if groups.is_empty() {
         let status = adw::StatusPage::builder()
             .icon_name("folder-saved-search-symbolic")
-            .title("No Artifacts Audited Yet")
-            .description(escape_markup(
-                "Click Audit Agents & Caches on Overview or Scan Folder in the top bar to audit your workstation.",
-            ))
+            .title("No Artifacts Yet")
+            .description("Run Quick Scan on Overview or Choose Folder in the top bar.")
             .vexpand(true)
             .build();
         let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);

@@ -28,7 +28,6 @@ pub fn build_activity_view_interactive(
 
     let header_group = adw::PreferencesGroup::new();
     header_group.set_title("Live Activity");
-    header_group.set_description(Some("Watch filesystem and process changes in real time"));
 
     let status_row = adw::ActionRow::new();
     status_row.set_title("Monitoring");
@@ -77,16 +76,12 @@ pub fn build_activity_view_interactive(
     btn_box.set_valign(gtk4::Align::Center);
 
     let is_active = vm.is_active();
-    let toggle_btn = gtk4::Button::with_label(if is_active {
-        "Stop Monitoring"
-    } else {
-        "Start Monitoring"
-    });
+    let toggle_btn = gtk4::Button::with_label(if is_active { "Stop" } else { "Start" });
     if !is_active {
         toggle_btn.add_css_class("suggested-action");
     }
 
-    let clear_btn = gtk4::Button::with_label("Clear Buffer");
+    let clear_btn = gtk4::Button::with_label("Clear");
     clear_btn.set_sensitive(!vm.recent_events.is_empty());
 
     if let Some(cb) = callbacks {
@@ -114,8 +109,7 @@ pub fn build_activity_view_interactive(
 
     if vm.recent_events.is_empty() {
         let empty_row = adw::ActionRow::new();
-        empty_row.set_title("No Events Yet");
-        empty_row.set_subtitle("Start monitoring to see live filesystem and process events.");
+        empty_row.set_title("No Events");
         events_group.add(&empty_row);
     } else {
         for ev in vm.recent_events.iter().take(50) {

@@ -5,7 +5,6 @@ use libadwaita as adw;
 #[cfg(feature = "gtk")]
 use libadwaita::prelude::*;
 
-use crate::model::presentation::escape_markup;
 #[cfg(feature = "gtk")]
 use crate::model::state::ThemePreference;
 use crate::view_model::SettingsViewModel;
@@ -37,7 +36,6 @@ pub fn build_settings_view_interactive(
 
     let theme_row = adw::ActionRow::new();
     theme_row.set_title("Color Scheme");
-    theme_row.set_subtitle("Follows GNOME appearance or forces light/dark mode");
 
     let theme_btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     theme_btn_box.set_valign(gtk4::Align::Center);
@@ -80,14 +78,9 @@ pub fn build_settings_view_interactive(
     // 2. Scan Profile (Real Editable Budgets Persisted to ~/.config/root/settings.json)
     let scan_group = adw::PreferencesGroup::new();
     scan_group.set_title("Scan Profile");
-    scan_group.set_description(Some("Controls how deep and how long each scan runs"));
 
     let profile_row = adw::ActionRow::new();
-    profile_row.set_title(&escape_markup("Scan Depth & Budget"));
-    profile_row.set_subtitle(&format!(
-        "Current: depth {}, max {} entries, {}s timeout",
-        vm.max_traversal_depth, vm.max_entries_limit, vm.traversal_timeout_seconds
-    ));
+    profile_row.set_title("Depth &amp; Budget");
 
     let profile_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     profile_box.set_valign(gtk4::Align::Center);

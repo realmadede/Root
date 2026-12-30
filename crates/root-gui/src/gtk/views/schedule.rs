@@ -29,7 +29,6 @@ pub fn build_schedule_view_interactive(
 
     let config_group = adw::PreferencesGroup::new();
     config_group.set_title("Scheduled Scans");
-    config_group.set_description(Some("Run automatic scans using a systemd user timer"));
 
     let state_row = adw::ActionRow::new();
     state_row.set_title("Status");
@@ -76,9 +75,9 @@ pub fn build_schedule_view_interactive(
 
     let currently_enabled = vm.enabled;
     let toggle_btn = gtk4::Button::with_label(if currently_enabled {
-        "Disable Schedule"
+        "Disable"
     } else {
-        "Enable Schedule"
+        "Enable"
     });
     if !currently_enabled {
         toggle_btn.add_css_class("suggested-action");
@@ -117,7 +116,6 @@ pub fn build_schedule_view_interactive(
     if vm.history_rows.is_empty() {
         let empty_row = adw::ActionRow::new();
         empty_row.set_title("No Past Runs");
-        empty_row.set_subtitle("Enable scheduled scans to record automatic run history here.");
         history_group.add(&empty_row);
     } else {
         for row in vm.history_rows.iter().take(20) {

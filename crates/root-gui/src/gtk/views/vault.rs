@@ -27,9 +27,6 @@ pub fn build_vault_view(entries: &[VaultEntry], callbacks: Option<VaultCallbacks
     // 1. Vault Summary & Bulk Actions
     let summary_group = adw::PreferencesGroup::new();
     summary_group.set_title("Quarantine Vault");
-    summary_group.set_description(Some(
-        "Items quarantined by Guardian reside in ~/.local/state/root/quarantine (0700) until restored via Undo or permanently purged",
-    ));
 
     let stats_row = adw::ActionRow::new();
     stats_row.set_title("Staged Items");
@@ -48,7 +45,7 @@ pub fn build_vault_view(entries: &[VaultEntry], callbacks: Option<VaultCallbacks
         let on_30 = cb.on_purge_older_30d.clone();
         purge_30_btn.connect_clicked(move |_| on_30());
 
-        let empty_btn = gtk4::Button::with_label("Empty Vault");
+        let empty_btn = gtk4::Button::with_label("Empty");
         empty_btn.add_css_class("destructive-action");
         empty_btn.set_sensitive(!entries.is_empty());
         let on_empty = cb.on_empty_vault.clone();

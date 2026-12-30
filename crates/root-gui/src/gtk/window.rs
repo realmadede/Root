@@ -795,10 +795,7 @@ pub fn build_and_present_window(app: &adw::Application) {
     content_header.set_show_end_title_buttons(true);
     content_header.add_css_class("flat");
 
-    let title_widget = adw::WindowTitle::new(
-        NavigationItem::Overview.title(),
-        NavigationItem::Overview.subtitle(),
-    );
+    let title_widget = adw::WindowTitle::new(NavigationItem::Overview.title(), "");
     content_header.set_title_widget(Some(&title_widget));
 
     let refresh_btn = gtk4::Button::from_icon_name("view-refresh-symbolic");
@@ -953,7 +950,7 @@ pub fn build_and_present_window(app: &adw::Application) {
             ctrl_rc.borrow_mut().navigate_to(item);
             stack_rc.set_visible_child_name(item.page_id());
             title_rc.set_title(item.title());
-            title_rc.set_subtitle(item.subtitle());
+            title_rc.set_subtitle("");
 
             if item == NavigationItem::Settings {
                 top_list_rc.unselect_all();

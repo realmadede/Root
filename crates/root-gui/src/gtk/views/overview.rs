@@ -72,20 +72,17 @@ pub fn build_overview_view_interactive(
         cta_group.set_title("Quick Audit");
 
         let cta_row = adw::ActionRow::new();
-        cta_row.set_title(&escape_markup("Audit Agents, Package Caches & Workspaces"));
-        cta_row.set_subtitle(
-            "Checks ~/.gemini, ~/.claude, ~/.codex, Cargo, npm, pip, uv, yarn, and pnpm",
-        );
+        cta_row.set_title("Scan");
 
         let btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         btn_box.set_valign(gtk4::Align::Center);
 
-        let audit_btn = gtk4::Button::with_label("Audit Agents & Caches");
+        let audit_btn = gtk4::Button::with_label("Quick Scan");
         audit_btn.add_css_class("suggested-action");
         let on_audit = cb.on_audit_defaults.clone();
         audit_btn.connect_clicked(move |_| on_audit());
 
-        let folder_btn = gtk4::Button::with_label("Scan Folder...");
+        let folder_btn = gtk4::Button::with_label("Choose Folder");
         let on_folder = cb.on_scan_folder.clone();
         folder_btn.connect_clicked(move |_| on_folder());
 
@@ -240,9 +237,6 @@ pub fn build_overview_view_interactive(
         if !reclaimable.is_empty() {
             let top_group = adw::PreferencesGroup::new();
             top_group.set_title("Top Reclaimable Artifacts");
-            top_group.set_description(Some(
-                "Largest eligible scratchpads, caches, and build trees",
-            ));
             for g in reclaimable {
                 let row = adw::ActionRow::new();
                 row.set_title(&escape_markup(&format_path_middle(&g.root_path, 52)));
