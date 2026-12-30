@@ -1,14 +1,36 @@
-# Root: Secure System Resource Inspection
+<div align="center">
+  <img src="data/icons/io.github.realmadede.Root.svg" width="96" height="96" alt="Root" />
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform: Linux (Tier 1) | macOS & Windows (Tier 3)](https://img.shields.io/badge/Platform-Linux%20(Tier%201)%20%7C%20macOS%20%26%20Windows%20(Tier%203)-red.svg)](docs/platform.md)
-[![Rust: 1.85+](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](ARCHITECTURE.md)
-[![Status: v0.1.0-rc.1 Release Candidate](https://img.shields.io/badge/Status-v0.1.0--rc.1%20Release%20Candidate-emerald.svg)](CHANGELOG.md)
-[![Tests: Passing](https://img.shields.io/badge/Tests-Passing-brightgreen.svg)](docs/testing-strategy.md)
+  <h1>Root</h1>
 
-**Root** is a deterministic, lightweight, security-first system utility engineered to help developers understand, audit, and safely inspect system resources accumulated through agentic and conversational coding workflows.
+  <p>
+    <strong>Deterministic disk, memory, and agent-footprint hygiene for Linux.</strong><br />
+    Inspect storage &amp; RAM with live graphs, quarantine stale scratchpads and build trees, undo safely, and stop orphaned dev processes — rootless, reversible, and 100% offline.
+  </p>
 
-Unlike traditional system cleaners, Root operates without AI runtimes or cloud telemetry, requires zero elevated privileges (`sudo` or administrative elevation), respects virtual memory dynamics, and enforces a strict read-only security boundary in production releases.
+  <p>
+    <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/RELEASE-v0.1.0--rc.1-2ea043?style=for-the-badge&logo=github&logoColor=white" alt="Release v0.1.0-rc.1" /></a>
+    <a href="docs/platform.md"><img src="https://img.shields.io/badge/PLATFORM-LINUX%20%28TIER%201%29-1f6feb?style=for-the-badge&logo=linux&logoColor=white" alt="Platform Linux Tier 1" /></a>
+    <a href="docs/cli-reference.md"><img src="https://img.shields.io/badge/DOCS-GUIDES-4a5568?style=for-the-badge" alt="Docs Guides" /></a>
+  </p>
+
+  <p>
+    <a href="docs/testing-strategy.md"><img src="https://img.shields.io/badge/Root%20Tests-439%20passing-2ea043?style=flat-square&logo=github&logoColor=white" alt="Tests Passing" /></a>
+    <a href="docs/gui.md"><img src="https://img.shields.io/badge/Linux-GNOME%2047%2B%20%7C%20GTK4-3584e4?style=flat-square" alt="Linux GNOME GTK4" /></a>
+    <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20GTK4%20%C2%B7%20libadwaita-e05d44?style=flat-square" alt="Built with Rust GTK4 libadwaita" /></a>
+    <a href="docs/guardian-safety.md"><img src="https://img.shields.io/badge/safety-rootless%20%C2%B7%20reversible-2ea043?style=flat-square" alt="Safety Rootless Reversible" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4a5568?style=flat-square" alt="License MIT" /></a>
+  </p>
+
+  <p>
+    <a href="#installation-methods">Install</a> &middot;
+    <a href="#what-root-does">Features</a> &middot;
+    <a href="#basic-usage">CLI &amp; GUI</a> &middot;
+    <a href="#security-model-and-production-invariants">Security</a> &middot;
+    <a href="#workspace-architecture">Architecture</a> &middot;
+    <a href="#documentation-index">Docs</a>
+  </p>
+</div>
 
 ---
 
@@ -110,7 +132,7 @@ For complete installation and uninstallation details, see [docs/installation.md]
 Root provides a comprehensive headless CLI supporting plain text tables, JSON formatting (`--json`), and adherence to the `NO_COLOR` standard.
 
 ```bash
-# Check host system health, memory pressure, and safety boundaries
+# Check host system health, RAM/Swap/Disk bar graphs, memory pressure, and safety boundaries
 root status
 
 # Audit platform interfaces, kernel capabilities, and scheduler status
@@ -125,14 +147,29 @@ root discover --agents --tools
 # Launch interactive terminal discovery browser
 root discover --interactive
 
-# Inspect filesystem allocations and physical storage geometry
-root inspect storage
+# Inspect disk usage bars, inode allocation, and physical storage geometry
+root inspect storage --path /path/to/project
 
 # Inspect kernel memory distribution (PSS/USS, swap, PSI pressure stalls)
 root inspect memory
 
-# Inspect active processes with credential sanitization
+# Inspect active processes with RSS/PSS/USS columns, orphan flags, and credential redaction
 root inspect processes --user-only
+
+# Safely quarantine an eligible file or directory (agent scratchpad, target/, node_modules/)
+root quarantine --path ~/.gemini/antigravity/brain/<uuid>/scratch --dry-run
+root quarantine --path ~/.gemini/antigravity/brain/<uuid>/scratch
+
+# Restore a quarantined item back to its original path (conflict-aware; never overwrites)
+root undo <TRANSACTION_ID>
+
+# Permanently purge verified items strictly from the local quarantine vault
+root purge <TRANSACTION_ID>
+root purge --older-than 30
+root purge --all
+
+# Gracefully stop a corroborated orphaned dev/agent process via Linux pidfd SIGTERM
+root stop-orphan --pid <PID> --dry-run
 
 # Explain resource provenance, classification rule, and safety decision
 root explain <rule-id-or-path>
