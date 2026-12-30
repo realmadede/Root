@@ -11,10 +11,14 @@ use root_core::model::{ProtectionTier, ResourceCategory};
 #[cfg(feature = "gtk")]
 use std::cell::RefCell;
 #[cfg(feature = "gtk")]
+use std::collections::BTreeMap;
+#[cfg(feature = "gtk")]
 use std::path::PathBuf;
 #[cfg(feature = "gtk")]
 use std::rc::Rc;
 
+#[cfg(feature = "gtk")]
+use crate::gtk::charts::build_treemap_widget;
 use crate::model::presentation::{
     badge_for_protection_tier, escape_markup, format_bytes_tabular, format_path_middle,
 };
@@ -24,6 +28,7 @@ use crate::view_model::ResourcesViewModel;
 #[cfg(feature = "gtk")]
 pub struct ResourcesCallbacks {
     pub on_quarantine: Rc<dyn Fn(PathBuf)>,
+    pub on_quarantine_batch: Rc<dyn Fn(Vec<PathBuf>)>,
     pub on_undo: Rc<dyn Fn(String)>,
     pub on_purge: Rc<dyn Fn(String)>,
 }
@@ -39,7 +44,6 @@ pub fn build_resources_view_interactive(
     _vault_entries: &[VaultEntry],
     callbacks: Option<ResourcesCallbacks>,
 ) -> gtk4::Widget {
-    let page = adw::PreferencesPage::new();
     let groups = vm.artifact_groups();
 
     if groups.is_empty() {
@@ -55,6 +59,16 @@ pub fn build_resources_view_interactive(
         return wrapper.upcast();
     }
 
+    let outer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    outer.set_vexpand(true);
+    outer.set_hexpand(true);
+
+    // Top Mode Switcher: List | Map (Treemap)
+    let mode_stack = adw::ViewStack::new();
+    mode_stack.set_vexpand(true);
+
+    let list_page = adw::PreferencesPage::new();
+
     let total_bytes: u64 = groups
         .iter()
         .map(|g| g.total_allocated_bytes.max(g.total_apparent_bytes))
@@ -63,9 +77,9 @@ pub fn build_resources_view_interactive(
 
     // 1. Compact Toolbar (Summary + Inline Search & Category Filter)
     let filter_group = adw::PreferencesGroup::new();
-    filter_group.set_title(&escape_markup("Audited Artifacts"));
+    filter_group.set_title("Audited Artifacts");
     filter_group.set_description(Some(&format!(
-        "{} logical group(s) ({} raw entries) | {} reclaimable | Total: {}",
+        "{} groups ({} files) | {} reclaimable | {}",
         groups.len(),
         vm.total_unfiltered_count(),
         reclaimable_count,
@@ -95,9 +109,61 @@ pub fn build_resources_view_interactive(
     ctrl_box.append(&category_dropdown);
     toolbar_row.add_suffix(&ctrl_box);
     filter_group.add(&toolbar_row);
-    page.add(&filter_group);
+    list_page.add(&filter_group);
 
-    // 2. Grouped Artifact ExpanderRows
+    // Sticky Bottom Batch Reclaim Bar (revealed when 1+ items checked)
+    let selected_paths: Rc<RefCell<BTreeMap<PathBuf, u64>>> =
+        Rc::new(RefCell::new(BTreeMap::new()));
+
+    let batch_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    batch_bar.set_margin_top(8);
+    batch_bar.set_margin_bottom(10);
+    batch_bar.set_margin_start(16);
+    batch_bar.set_margin_end(16);
+    batch_bar.set_visible(false);
+
+    let batch_lbl = gtk4::Label::new(Some("0 selected"));
+    batch_lbl.add_css_class("heading");
+    batch_lbl.add_css_class("numeric");
+    batch_lbl.set_hexpand(true);
+    batch_lbl.set_xalign(0.0);
+
+    let batch_btn = gtk4::Button::with_label("Quarantine Selected");
+    batch_btn.add_css_class("suggested-action");
+    if let Some(ref cb) = callbacks {
+        let on_batch = cb.on_quarantine_batch.clone();
+        let sel_ref = selected_paths.clone();
+        batch_btn.connect_clicked(move |_| {
+            let paths: Vec<PathBuf> = sel_ref.borrow().keys().cloned().collect();
+            if !paths.is_empty() {
+                on_batch(paths);
+            }
+        });
+    }
+
+    batch_bar.append(&batch_lbl);
+    batch_bar.append(&batch_btn);
+
+    let refresh_batch_bar = {
+        let sel = selected_paths.clone();
+        let bar = batch_bar.clone();
+        let lbl = batch_lbl.clone();
+        let btn = batch_btn.clone();
+        Rc::new(move || {
+            let map = sel.borrow();
+            let count = map.len();
+            let bytes: u64 = map.values().sum();
+            bar.set_visible(count > 0);
+            lbl.set_text(&format!(
+                "{} selected · {}",
+                count,
+                format_bytes_tabular(bytes)
+            ));
+            btn.set_label(&format!("Quarantine Selected ({})", count));
+        })
+    };
+
+    // 2. Grouped Artifact ExpanderRows with Multi-Select Checkboxes
     let list_group = adw::PreferencesGroup::new();
 
     struct GroupFilterRow {
@@ -115,63 +181,71 @@ pub fn build_resources_view_interactive(
         let expander = adw::ExpanderRow::new();
         expander.set_title(&escape_markup(&format_path_middle(&group.root_path, 52)));
         expander.set_subtitle(&escape_markup(&format!(
-            "{} | {} entries | Rule: {}",
+            "{} · {} files · {}",
             group.target_name, group.entry_count, group.rule_id
         )));
 
-        let size_bytes = group.total_allocated_bytes.max(group.total_apparent_bytes);
-        let size_label = gtk4::Label::new(Some(&format_bytes_tabular(size_bytes)));
-        size_label.add_css_class("numeric");
-        expander.add_action(&size_label);
+        let sz_bytes = group.total_allocated_bytes.max(group.total_apparent_bytes);
 
-        let badge = badge_for_protection_tier(group.protection_tier);
-        let tier_label = gtk4::Label::new(Some(badge.label));
-        tier_label.add_css_class("tag");
-        tier_label.add_css_class(badge.css_class);
-        expander.add_action(&tier_label);
-
-        if group.is_quarantinable && (group.root_path.is_file() || group.root_path.is_dir()) {
-            if let Some(ref cb) = callbacks {
-                let q_btn = gtk4::Button::with_label("Quarantine");
-                q_btn.set_valign(gtk4::Align::Center);
-                let on_q = cb.on_quarantine.clone();
-                let target_path = group.root_path.clone();
-                q_btn.connect_clicked(move |_| {
-                    on_q(target_path.clone());
-                });
-                expander.add_action(&q_btn);
-            }
+        if group.is_quarantinable && callbacks.is_some() {
+            let check = gtk4::CheckButton::new();
+            check.set_valign(gtk4::Align::Center);
+            let sel_ref = selected_paths.clone();
+            let p_clone = group.root_path.clone();
+            let refresh_cb = refresh_batch_bar.clone();
+            check.connect_toggled(move |btn| {
+                if btn.is_active() {
+                    sel_ref.borrow_mut().insert(p_clone.clone(), sz_bytes);
+                } else {
+                    sel_ref.borrow_mut().remove(&p_clone);
+                }
+                refresh_cb();
+            });
+            expander.add_prefix(&check);
         }
 
-        // Expandable provenance details
+        let size_lbl = gtk4::Label::new(Some(&format_bytes_tabular(sz_bytes)));
+        size_lbl.add_css_class("numeric");
+
+        let badge_info = badge_for_protection_tier(group.protection_tier);
+        let badge = gtk4::Label::new(Some(badge_info.label));
+        badge.add_css_class("tag");
+        badge.add_css_class(badge_info.css_class);
+
+        let action_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        action_box.set_valign(gtk4::Align::Center);
+        action_box.append(&size_lbl);
+        action_box.append(&badge);
+
+        if group.is_quarantinable {
+            if let Some(ref cb) = callbacks {
+                let q_btn = gtk4::Button::with_label("Quarantine");
+                let on_q = cb.on_quarantine.clone();
+                let target_path = group.root_path.clone();
+                q_btn.connect_clicked(move |_| on_q(target_path.clone()));
+                action_box.append(&q_btn);
+            }
+        }
+        expander.add_action(&action_box);
+
         let path_detail = adw::ActionRow::new();
-        path_detail.set_title("Full Path");
+        path_detail.set_title("Path");
         path_detail.set_subtitle(&escape_markup(&group.root_path.display().to_string()));
         expander.add_row(&path_detail);
 
         let ev_detail = adw::ActionRow::new();
-        ev_detail.set_title("Classification Evidence");
+        ev_detail.set_title("Reason");
         ev_detail.set_subtitle(&escape_markup(&group.evidence_summary));
         expander.add_row(&ev_detail);
 
-        let size_detail = adw::ActionRow::new();
-        size_detail.set_title("Storage Accounting");
-        size_detail.set_subtitle(&format!(
-            "Physical Allocated: {} | Apparent Logical: {} | Entries: {}",
-            format_bytes_tabular(group.total_allocated_bytes),
-            format_bytes_tabular(group.total_apparent_bytes),
-            group.entry_count
-        ));
-        expander.add_row(&size_detail);
-
         let search_text = format!(
-            "{} {} {} {:?} {}",
-            group.root_path.to_string_lossy().to_lowercase(),
-            group.target_name.to_lowercase(),
-            group.rule_id.to_lowercase(),
-            group.category,
-            badge.label.to_lowercase()
-        );
+            "{} {} {} {}",
+            group.root_path.display(),
+            group.target_name,
+            group.rule_id,
+            group.evidence_summary
+        )
+        .to_lowercase();
 
         filter_rows.push(GroupFilterRow {
             row: expander.clone(),
@@ -185,7 +259,7 @@ pub fn build_resources_view_interactive(
         list_group.add(&expander);
     }
 
-    page.add(&list_group);
+    list_page.add(&list_group);
 
     let rows_rc = Rc::new(RefCell::new(filter_rows));
     let active_query = Rc::new(RefCell::new(String::new()));
@@ -234,5 +308,25 @@ pub fn build_resources_view_interactive(
         });
     }
 
-    page.upcast()
+    // Add List & Treemap to mode stack
+    let map_widget = build_treemap_widget(groups);
+    mode_stack
+        .add_titled(&list_page, Some("list"), "List")
+        .set_icon_name(Some("view-list-symbolic"));
+    mode_stack
+        .add_titled(&map_widget, Some("map"), "Map")
+        .set_icon_name(Some("view-grid-symbolic"));
+
+    let switcher = adw::ViewSwitcher::builder()
+        .stack(&mode_stack)
+        .policy(adw::ViewSwitcherPolicy::Wide)
+        .halign(gtk4::Align::Center)
+        .margin_top(8)
+        .margin_bottom(4)
+        .build();
+
+    outer.append(&switcher);
+    outer.append(&mode_stack);
+    outer.append(&batch_bar);
+    outer.upcast()
 }

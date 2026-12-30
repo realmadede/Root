@@ -100,6 +100,87 @@ impl MaintenanceService {
         entries
     }
 
+    /// Returns total lifetime bytes reclaimed across all transactions whose latest
+    /// journal state is `Verified` or `Purged` (excluding restored/rolled-back items).
+    pub fn lifetime_reclaimed_bytes() -> u64 {
+        let (_, journal_dir, _) = Self::user_state_dirs();
+        let journal_path = journal_dir.join("journal.jsonl");
+        if !journal_path.exists() {
+            return 0;
+        }
+        let Ok(journal) = RecoveryJournal::new(&journal_path) else {
+            return 0;
+        };
+        let Ok(records) = journal.read_all() else {
+            return 0;
+        };
+        let mut latest_by_tx = HashMap::new();
+        for rec in records {
+            latest_by_tx.insert(rec.transaction_id.clone(), rec);
+        }
+        latest_by_tx
+            .into_values()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    TransactionState::Verified | TransactionState::Purged
+                )
+            })
+            .map(|r| r.size_bytes)
+            .fold(0u64, u64::saturating_add)
+    }
+
+    /// Checks whether the tool owning `path` (e.g. `claude`, `ollama`, `cargo`, `npm`)
+    /// appears to be running on Linux, returning a human-readable warning if active.
+    pub fn owning_process_warning(path: &Path) -> Option<String> {
+        let path_str = path.to_string_lossy();
+        let expected_comm: &[&str] = if path_str.contains("/.claude") {
+            &["claude"]
+        } else if path_str.contains("/.ollama") {
+            &["ollama"]
+        } else if path_str.contains("/.cargo") {
+            &["cargo", "rustc"]
+        } else if path_str.contains("/.npm") {
+            &["npm"]
+        } else if path_str.contains("/.gemini") {
+            &["gemini"]
+        } else {
+            return None;
+        };
+
+        #[cfg(target_os = "linux")]
+        {
+            let Ok(proc_rd) = std::fs::read_dir("/proc") else {
+                return None;
+            };
+            for entry in proc_rd.flatten() {
+                let name = entry.file_name();
+                let Some(pid_str) = name.to_str() else {
+                    continue;
+                };
+                if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+                    continue;
+                }
+                let comm_path = entry.path().join("comm");
+                if let Ok(comm) = std::fs::read_to_string(&comm_path) {
+                    let comm = comm.trim();
+                    if expected_comm.contains(&comm) {
+                        return Some(format!(
+                            "Process '{}' (PID {}) is currently running and may be using this cache.",
+                            comm, pid_str
+                        ));
+                    }
+                }
+            }
+            None
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = expected_comm;
+            None
+        }
+    }
+
     /// Atomically quarantines an eligible regular file or directory through the full Guardian
     /// pipeline (FR-07 Git guard, `ConsentRecord`, `AdvisoryLock`, `TransactionEngine`).
     pub fn quarantine_path(path: &Path, consent_origin: &str) -> Result<QuarantineOutcome> {

@@ -8,6 +8,7 @@ pub mod error;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod model;
+pub mod treemap;
 
 pub use discovery::{
     default_audit_roots, derive_artifact_root, ArtifactGroup, DiscoveryContext, DiscoveryEngine,

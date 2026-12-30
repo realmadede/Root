@@ -246,6 +246,12 @@ fn populate_resources_container(
     let toast_q = toast_overlay.clone();
     let win_q = window.clone();
 
+    let ctrl_b = controller.clone();
+    let res_b = container.clone();
+    let vault_b = vault_container.clone();
+    let toast_b = toast_overlay.clone();
+    let win_b = window.clone();
+
     let callbacks = ResourcesCallbacks {
         on_quarantine: Rc::new(move |target_path| {
             let ctrl_inner = ctrl_q.clone();
@@ -253,9 +259,14 @@ fn populate_resources_container(
             let vault_inner = vault_q.clone();
             let toast_inner = toast_q.clone();
             let win_inner = win_q.clone();
+            let active_warn =
+                root_guardian::MaintenanceService::owning_process_warning(&target_path)
+                    .map(|w| format!("\n\nWarning: {}", w))
+                    .unwrap_or_default();
             let body = format!(
-                "Atomically move '{}' into the local quarantine vault? You can restore it anytime from Quarantine Vault via Undo.",
-                target_path.display()
+                "Atomically move '{}' into the local quarantine vault? You can restore it anytime from Quarantine Vault via Undo.{}",
+                target_path.display(),
+                active_warn
             );
             present_confirm_dialog(
                 &win_q,
@@ -276,6 +287,52 @@ fn populate_resources_container(
                         &win_inner,
                     );
                     populate_vault_container(&vault_inner, &toast_inner, &win_inner);
+                    toast_inner.add_toast(adw::Toast::new(&msg));
+                }),
+            );
+        }),
+        on_quarantine_batch: Rc::new(move |paths| {
+            let ctrl_inner = ctrl_b.clone();
+            let res_inner = res_b.clone();
+            let vault_inner = vault_b.clone();
+            let toast_inner = toast_b.clone();
+            let win_inner = win_b.clone();
+            let count = paths.len();
+            let body = format!(
+                "Atomically move {} selected item(s) into the local quarantine vault? Every item can be restored via Undo.",
+                count
+            );
+            present_confirm_dialog(
+                &win_b,
+                "Quarantine Selected Artifacts?",
+                &body,
+                "Quarantine Selected",
+                false,
+                Box::new(move || {
+                    let mut ok = 0usize;
+                    let mut blocked = 0usize;
+                    for p in &paths {
+                        match crate::vault::quarantine_file(p) {
+                            Ok(_) => ok += 1,
+                            Err(_) => blocked += 1,
+                        }
+                    }
+                    populate_resources_container(
+                        &res_inner,
+                        &vault_inner,
+                        &ctrl_inner,
+                        &toast_inner,
+                        &win_inner,
+                    );
+                    populate_vault_container(&vault_inner, &toast_inner, &win_inner);
+                    let msg = if blocked == 0 {
+                        format!("Quarantined {} item(s)", ok)
+                    } else {
+                        format!(
+                            "Quarantined {} item(s) ({} blocked by Guardian)",
+                            ok, blocked
+                        )
+                    };
                     toast_inner.add_toast(adw::Toast::new(&msg));
                 }),
             );

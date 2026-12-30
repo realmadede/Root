@@ -183,14 +183,20 @@ pub fn derive_artifact_root(path: &Path, rule_id: &str) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Returns all existing standard Linux AI coding agent and developer package-cache
-/// directories under `home` for one-click workstation audits.
+/// Returns all existing standard Linux AI coding agent, ML model cache, and
+/// developer package-cache directories under `home` for one-click workstation audits.
 pub fn default_audit_roots(home: &Path) -> Vec<PathBuf> {
     let candidates = [
         home.join(".gemini"),
         home.join(".claude"),
         home.join(".codex"),
         home.join(".cache").join("openai"),
+        home.join(".cache").join("huggingface").join("hub"),
+        home.join(".ollama").join("models"),
+        home.join(".cache").join("whisper"),
+        home.join(".cache").join("torch"),
+        home.join(".cache").join("ms-playwright"),
+        home.join(".cache").join("puppeteer"),
         home.join(".cargo").join("registry").join("cache"),
         home.join(".npm").join("_cacache"),
         home.join(".cache").join("pip"),

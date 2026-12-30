@@ -1,6 +1,8 @@
 #[cfg(feature = "gtk")]
 pub mod application;
 #[cfg(feature = "gtk")]
+pub mod charts;
+#[cfg(feature = "gtk")]
 pub mod views;
 #[cfg(feature = "gtk")]
 pub mod window;

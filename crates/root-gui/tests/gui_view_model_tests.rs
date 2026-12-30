@@ -757,6 +757,7 @@ fn test_26_native_gtk_component_construction_and_navigation() {
         &[],
         Some(root_gui::gtk::views::ResourcesCallbacks {
             on_quarantine: std::rc::Rc::new(|_| {}),
+            on_quarantine_batch: std::rc::Rc::new(|_| {}),
             on_undo: std::rc::Rc::new(|_| {}),
             on_purge: std::rc::Rc::new(|_| {}),
         }),
