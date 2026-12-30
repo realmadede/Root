@@ -20,6 +20,10 @@ Audit AI coding agent scratchpads, package caches, and build trees, quarantine s
 
 [Install](#install) · [Compatibility](#compatibility--requirements) · [Desktop &amp; CLI](#desktop-app--cli) · [Shortcuts](#keyboard-shortcuts) · [Safety](#safety-guarantees) · [Architecture](#for-developers--architecture) · [Docs](#documentation)
 
+<br />
+
+![Root Native GTK4 Desktop App on Linux GNOME](assets/root-desktop.jpg)
+
 </div>
 
 ---
