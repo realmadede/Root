@@ -424,11 +424,13 @@ pub fn build_and_present_window(app: &adw::Application) {
     sidebar_box.set_hexpand(false);
     sidebar_box.set_vexpand(true);
     sidebar_box.add_css_class("sidebar");
+    sidebar_box.add_css_class("sidebar-pane");
 
-    // Sidebar Header (Branding area)
+    // Sidebar Header (Branding area; hosts start-side window controls on left-button layouts)
     let sidebar_header = adw::HeaderBar::new();
+    sidebar_header.set_show_start_title_buttons(true);
     sidebar_header.set_show_end_title_buttons(false);
-    sidebar_header.set_show_start_title_buttons(false);
+    sidebar_header.add_css_class("flat");
 
     let branding_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     let app_icon = gtk4::Image::from_icon_name("system-search-symbolic");
@@ -515,6 +517,9 @@ pub fn build_and_present_window(app: &adw::Application) {
     content_box.set_vexpand(true);
 
     let content_header = adw::HeaderBar::new();
+    content_header.set_show_start_title_buttons(false);
+    content_header.set_show_end_title_buttons(true);
+    content_header.add_css_class("flat");
     let title_widget = adw::WindowTitle::new(
         NavigationItem::Overview.title(),
         NavigationItem::Overview.subtitle(),
