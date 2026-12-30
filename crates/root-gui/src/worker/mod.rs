@@ -1,15 +1,17 @@
 use root_core::discovery::{DiscoveryContext, DiscoveryEngine, DiscoveryFilter, DiscoveryFinding};
-use root_core::model::{FindingTarget, ProposedAction, ProtectionTier};
+use root_core::model::{FindingTarget, MonitorEvent, MonitorScope, ProposedAction, ProtectionTier};
 use root_guardian::GuardianPolicy;
 use root_platform::traits::{EnvironmentProvider, ProcessProvider, ResourceAccountant};
 use root_platform::{
-    NativeAccountant, NativeEnvironment, NativeFilesystem, NativeProcess, TraversalOptions,
+    NativeAccountant, NativeEnvironment, NativeFilesystem, NativeMonitorSession, NativeProcess,
+    TraversalOptions,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 /// Cancellation token shared between UI thread and background workers.
 #[derive(Debug, Clone, Default)]
@@ -57,6 +59,10 @@ pub enum WorkerMessage {
     ScanCancelled { generation: u64 },
     /// Scan encountered an error.
     ScanFailed { generation: u64, error: String },
+    /// Live Mode C monitoring event streamed from the background watcher.
+    MonitorEvent(MonitorEvent),
+    /// Live Mode C monitoring session stopped or encountered an error.
+    MonitorStopped { reason: Option<String> },
 }
 
 /// Background inspection worker orchestrating safe, non-blocking traversal.
@@ -191,6 +197,57 @@ impl InspectionWorker {
                     });
                 }
             }
+        })
+    }
+
+    /// Spawns a non-blocking Mode C live monitoring thread backed by `NativeMonitorSession`.
+    pub fn spawn_monitor(
+        scope: MonitorScope,
+        token: CancellationToken,
+        sender: Sender<WorkerMessage>,
+    ) -> JoinHandle<()> {
+        thread::spawn(move || {
+            let uid = NativeEnvironment::new().current_uid();
+            let mut session = match NativeMonitorSession::new(scope, uid) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = sender.send(WorkerMessage::MonitorStopped {
+                        reason: Some(e.to_string()),
+                    });
+                    return;
+                }
+            };
+
+            if let Err(e) = session.start() {
+                let _ = sender.send(WorkerMessage::MonitorStopped {
+                    reason: Some(e.to_string()),
+                });
+                return;
+            }
+
+            while !token.is_cancelled() {
+                match session.poll_events() {
+                    Ok(events) => {
+                        for ev in events {
+                            if sender.send(WorkerMessage::MonitorEvent(ev)).is_err() {
+                                let _ = session.stop();
+                                return;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = session.stop();
+                        let _ = sender.send(WorkerMessage::MonitorStopped {
+                            reason: Some(e.to_string()),
+                        });
+                        return;
+                    }
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+
+            let _ = session.stop();
+            let _ = sender.send(WorkerMessage::MonitorStopped { reason: None });
         })
     }
 }

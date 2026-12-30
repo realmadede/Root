@@ -6,10 +6,27 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 use crate::model::presentation::escape_markup;
+#[cfg(feature = "gtk")]
+use crate::model::state::ThemePreference;
 use crate::view_model::SettingsViewModel;
+#[cfg(feature = "gtk")]
+use std::rc::Rc;
+
+#[cfg(feature = "gtk")]
+pub struct SettingsCallbacks {
+    pub on_theme_changed: Rc<dyn Fn(ThemePreference)>,
+}
 
 #[cfg(feature = "gtk")]
 pub fn build_settings_view(vm: &SettingsViewModel) -> gtk4::Widget {
+    build_settings_view_interactive(vm, None)
+}
+
+#[cfg(feature = "gtk")]
+pub fn build_settings_view_interactive(
+    vm: &SettingsViewModel,
+    callbacks: Option<SettingsCallbacks>,
+) -> gtk4::Widget {
     let page = adw::PreferencesPage::new();
 
     // 1. Appearance Group
@@ -26,21 +43,48 @@ pub fn build_settings_view(vm: &SettingsViewModel) -> gtk4::Widget {
     let theme_btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
 
     let default_btn = gtk4::Button::with_label("System");
-    default_btn.connect_clicked(|_| {
-        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
-    });
+    if vm.theme == ThemePreference::SystemDefault {
+        default_btn.add_css_class("suggested-action");
+    }
+    {
+        let cb = callbacks.as_ref().map(|c| c.on_theme_changed.clone());
+        default_btn.connect_clicked(move |_| {
+            adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
+            if let Some(ref f) = cb {
+                f(ThemePreference::SystemDefault);
+            }
+        });
+    }
     theme_btn_box.append(&default_btn);
 
     let light_btn = gtk4::Button::with_label("Light");
-    light_btn.connect_clicked(|_| {
-        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
-    });
+    if vm.theme == ThemePreference::ForceLight {
+        light_btn.add_css_class("suggested-action");
+    }
+    {
+        let cb = callbacks.as_ref().map(|c| c.on_theme_changed.clone());
+        light_btn.connect_clicked(move |_| {
+            adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
+            if let Some(ref f) = cb {
+                f(ThemePreference::ForceLight);
+            }
+        });
+    }
     theme_btn_box.append(&light_btn);
 
     let dark_btn = gtk4::Button::with_label("Dark");
-    dark_btn.connect_clicked(|_| {
-        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-    });
+    if vm.theme == ThemePreference::ForceDark {
+        dark_btn.add_css_class("suggested-action");
+    }
+    {
+        let cb = callbacks.as_ref().map(|c| c.on_theme_changed.clone());
+        dark_btn.connect_clicked(move |_| {
+            adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+            if let Some(ref f) = cb {
+                f(ThemePreference::ForceDark);
+            }
+        });
+    }
     theme_btn_box.append(&dark_btn);
 
     theme_row.add_suffix(&theme_btn_box);
@@ -88,9 +132,9 @@ pub fn build_settings_view(vm: &SettingsViewModel) -> gtk4::Widget {
     ));
 
     let read_only_row = adw::ActionRow::new();
-    read_only_row.set_title("Production Read-Only Invariant");
+    read_only_row.set_title("Guardian Quarantine-First Policy");
     read_only_row.set_subtitle(
-        "Root Guardian unconditionally denies all mutating operations on host files.",
+        "All mutations require explicit consent, atomic quarantine staging, and conflict-aware undo.",
     );
     let read_only_badge = gtk4::Label::new(Some("ENFORCED"));
     read_only_badge.add_css_class("tag");

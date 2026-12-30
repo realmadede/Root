@@ -22,8 +22,8 @@ pub use overview::build_overview_view;
 #[cfg(feature = "gtk")]
 pub use processes::build_processes_view;
 #[cfg(feature = "gtk")]
-pub use resources::build_resources_view;
+pub use resources::{build_resources_view, build_resources_view_interactive, ResourcesCallbacks};
 #[cfg(feature = "gtk")]
 pub use schedule::{build_schedule_view, build_schedule_view_interactive, ScheduleCallbacks};
 #[cfg(feature = "gtk")]
-pub use settings::build_settings_view;
+pub use settings::{build_settings_view, build_settings_view_interactive, SettingsCallbacks};

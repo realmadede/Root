@@ -24,6 +24,9 @@ pub struct RootAppController {
     worker_receiver: Receiver<WorkerMessage>,
     current_token: Option<CancellationToken>,
     active_worker_handle: Option<JoinHandle<()>>,
+    monitor_token: Option<CancellationToken>,
+    monitor_handle: Option<JoinHandle<()>>,
+    pub activity_dirty: bool,
 }
 
 impl Default for RootAppController {
@@ -50,9 +53,13 @@ impl RootAppController {
             worker_receiver: rx,
             current_token: None,
             active_worker_handle: None,
+            monitor_token: None,
+            monitor_handle: None,
+            activity_dirty: false,
         };
 
-        // Initialize view models from platform
+        // Load persisted appearance/budget preferences and initialize system telemetry
+        controller.settings_vm.load_from_disk();
         controller.refresh_all();
         controller
     }
@@ -101,6 +108,32 @@ impl RootAppController {
                 generation: self.state.current_generation,
             };
         }
+    }
+
+    /// Starts real Mode C live monitoring on a background worker thread.
+    pub fn start_live_monitoring(&mut self) -> Result<(), String> {
+        self.stop_live_monitoring();
+        let scope = self.activity_vm.validate_scope()?;
+        self.activity_vm.start()?;
+
+        let token = CancellationToken::new();
+        self.monitor_token = Some(token.clone());
+        let handle = InspectionWorker::spawn_monitor(scope, token, self.worker_sender.clone());
+        self.monitor_handle = Some(handle);
+        self.activity_dirty = true;
+        Ok(())
+    }
+
+    /// Stops the active Mode C live monitoring worker thread cleanly.
+    pub fn stop_live_monitoring(&mut self) {
+        if let Some(token) = self.monitor_token.take() {
+            token.cancel();
+        }
+        if let Some(handle) = self.monitor_handle.take() {
+            let _ = handle.join();
+        }
+        self.activity_vm.stop();
+        self.activity_dirty = true;
     }
 
     /// Polls pending worker messages from background threads and updates view models.
@@ -178,13 +211,24 @@ impl RootAppController {
                     self.state.active_error = Some(error);
                 }
             }
+            WorkerMessage::MonitorEvent(ev) => {
+                self.activity_vm.push_event(&ev);
+                self.activity_dirty = true;
+            }
+            WorkerMessage::MonitorStopped { reason } => {
+                self.activity_vm.stop();
+                if let Some(err) = reason {
+                    self.state.active_error = Some(err);
+                }
+                self.activity_dirty = true;
+            }
         }
     }
 
     /// Graceful application shutdown handler.
     pub fn shutdown(&mut self) {
         self.cancel_scan();
-        self.activity_vm.stop();
+        self.stop_live_monitoring();
         if let Some(handle) = self.active_worker_handle.take() {
             let _ = handle.join();
         }

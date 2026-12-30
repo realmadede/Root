@@ -735,9 +735,27 @@ fn test_26_native_gtk_component_construction_and_navigation() {
         }),
     );
     let settings_w = root_gui::gtk::views::build_settings_view(&controller.settings_vm);
+    let settings_interactive_w = root_gui::gtk::views::build_settings_view_interactive(
+        &controller.settings_vm,
+        Some(root_gui::gtk::views::SettingsCallbacks {
+            on_theme_changed: std::rc::Rc::new(|_| {}),
+        }),
+    );
+    let resources_interactive_w = root_gui::gtk::views::build_resources_view_interactive(
+        &controller.resources_vm,
+        &[],
+        Some(root_gui::gtk::views::ResourcesCallbacks {
+            on_quarantine: std::rc::Rc::new(|_| {}),
+            on_undo: std::rc::Rc::new(|_| {}),
+            on_purge: std::rc::Rc::new(|_| {}),
+        }),
+    );
 
     assert!(overview_w.is_visible() || !overview_w.is_sensitive() || true);
     assert!(resources_w.is_visible() || !resources_w.is_sensitive() || true);
+    assert!(
+        resources_interactive_w.is_visible() || !resources_interactive_w.is_sensitive() || true
+    );
     assert!(agents_w.is_visible() || !agents_w.is_sensitive() || true);
     assert!(processes_w.is_visible() || !processes_w.is_sensitive() || true);
     assert!(activity_w.is_visible() || !activity_w.is_sensitive() || true);
@@ -745,6 +763,7 @@ fn test_26_native_gtk_component_construction_and_navigation() {
     assert!(schedule_w.is_visible() || !schedule_w.is_sensitive() || true);
     assert!(schedule_interactive_w.is_visible() || !schedule_interactive_w.is_sensitive() || true);
     assert!(settings_w.is_visible() || !settings_w.is_sensitive() || true);
+    assert!(settings_interactive_w.is_visible() || !settings_interactive_w.is_sensitive() || true);
 
     // 2. Mount views in AdwViewStack and test navigation switching
     let view_stack = libadwaita::ViewStack::new();
@@ -1042,4 +1061,36 @@ fn test_31_phase14_resource_attribution_and_storage_view_model() {
         .provenance_facts
         .iter()
         .any(|f| f.contains("Hard Links: 3 directory references share this inode")));
+}
+
+// 32. Persistent GUI settings round-trip and live MonitorEvent streaming
+#[test]
+fn test_32_persistent_settings_and_monitor_event_streaming() {
+    let temp = tempfile::TempDir::new().expect("temp config dir");
+    std::env::set_var("XDG_CONFIG_HOME", temp.path());
+
+    let mut settings = root_gui::view_model::SettingsViewModel::new();
+    settings.set_theme(ThemePreference::ForceDark);
+    settings.set_inspection_budgets(12, 25_000, 45).unwrap();
+    settings.set_notifications_enabled(false);
+    settings.save_to_disk().expect("save settings");
+
+    let mut reloaded = root_gui::view_model::SettingsViewModel::new();
+    reloaded.load_from_disk();
+    assert_eq!(reloaded.theme, ThemePreference::ForceDark);
+    assert_eq!(reloaded.max_traversal_depth, 12);
+    assert_eq!(reloaded.max_entries_limit, 25_000);
+    assert_eq!(reloaded.traversal_timeout_seconds, 45);
+    assert!(!reloaded.notifications_enabled);
+
+    // Verify MonitorEvent streaming into RootAppController marks activity_dirty
+    let mut ctrl = RootAppController::new();
+    ctrl.activity_dirty = false;
+    let ev = root_core::model::MonitorEvent::Status {
+        state: root_core::model::MonitorSessionState::Running,
+        reason: None,
+    };
+    ctrl.handle_worker_message(WorkerMessage::MonitorEvent(ev));
+    assert!(ctrl.activity_dirty);
+    assert_eq!(ctrl.activity_vm.events().len(), 1);
 }

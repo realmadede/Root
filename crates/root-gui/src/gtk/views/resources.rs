@@ -14,10 +14,29 @@ use std::rc::Rc;
 use crate::model::presentation::{
     badge_for_protection_tier, format_bytes_tabular, format_path_middle,
 };
+use crate::vault::VaultEntry;
 use crate::view_model::ResourcesViewModel;
+#[cfg(feature = "gtk")]
+use std::path::PathBuf;
+
+#[cfg(feature = "gtk")]
+pub struct ResourcesCallbacks {
+    pub on_quarantine: Rc<dyn Fn(PathBuf)>,
+    pub on_undo: Rc<dyn Fn(String)>,
+    pub on_purge: Rc<dyn Fn(String)>,
+}
 
 #[cfg(feature = "gtk")]
 pub fn build_resources_view(vm: &ResourcesViewModel) -> gtk4::Widget {
+    build_resources_view_interactive(vm, &[], None)
+}
+
+#[cfg(feature = "gtk")]
+pub fn build_resources_view_interactive(
+    vm: &ResourcesViewModel,
+    vault_entries: &[VaultEntry],
+    callbacks: Option<ResourcesCallbacks>,
+) -> gtk4::Widget {
     let page = adw::PreferencesPage::new();
 
     let count_group = adw::PreferencesGroup::new();
@@ -117,6 +136,26 @@ pub fn build_resources_view(vm: &ResourcesViewModel) -> gtk4::Widget {
             tier_label.add_css_class(badge.css_class);
             row_widget.add_suffix(&tier_label);
 
+            let eligible_for_quarantine = matches!(
+                row.protection_tier,
+                ProtectionTier::UserConfirmRequired
+                    | ProtectionTier::ObsoleteTransient
+                    | ProtectionTier::SafeRecoverable
+            ) && row.path.is_file();
+
+            if eligible_for_quarantine {
+                if let Some(ref cb) = callbacks {
+                    let q_btn = gtk4::Button::with_label("Quarantine");
+                    q_btn.set_valign(gtk4::Align::Center);
+                    let on_q = cb.on_quarantine.clone();
+                    let target_path = row.path.clone();
+                    q_btn.connect_clicked(move |_| {
+                        on_q(target_path.clone());
+                    });
+                    row_widget.add_suffix(&q_btn);
+                }
+            }
+
             let search_text = format!(
                 "{} {} {:?} {}",
                 row.path.to_string_lossy().to_lowercase(),
@@ -182,6 +221,58 @@ pub fn build_resources_view(vm: &ResourcesViewModel) -> gtk4::Widget {
             });
         }
     }
+
+    // Quarantine Vault section (reversible Undo & verified Purge)
+    let vault_group = adw::PreferencesGroup::new();
+    vault_group.set_title("Quarantine Vault");
+    vault_group.set_description(Some(
+        "Verified quarantined files — restore cleanly via Undo or permanently purge from vault",
+    ));
+
+    if vault_entries.is_empty() {
+        let empty_vault = adw::ActionRow::new();
+        empty_vault.set_title("Quarantine Vault Empty");
+        empty_vault
+            .set_subtitle("Quarantined files appear here with conflict-aware Undo restoration.");
+        vault_group.add(&empty_vault);
+    } else {
+        for entry in vault_entries.iter().take(50) {
+            let v_row = adw::ActionRow::new();
+            v_row.set_title(&format_path_middle(&entry.original_path, 50));
+            v_row.set_subtitle(&format!(
+                "TX: {} | {}",
+                entry.transaction_id,
+                format_bytes_tabular(entry.size_bytes)
+            ));
+
+            if let Some(ref cb) = callbacks {
+                let btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                btn_box.set_valign(gtk4::Align::Center);
+
+                let undo_btn = gtk4::Button::with_label("Undo");
+                undo_btn.add_css_class("suggested-action");
+                let on_u = cb.on_undo.clone();
+                let tx_u = entry.transaction_id.clone();
+                undo_btn.connect_clicked(move |_| {
+                    on_u(tx_u.clone());
+                });
+
+                let purge_btn = gtk4::Button::with_label("Purge");
+                let on_p = cb.on_purge.clone();
+                let tx_p = entry.transaction_id.clone();
+                purge_btn.connect_clicked(move |_| {
+                    on_p(tx_p.clone());
+                });
+
+                btn_box.append(&undo_btn);
+                btn_box.append(&purge_btn);
+                v_row.add_suffix(&btn_box);
+            }
+
+            vault_group.add(&v_row);
+        }
+    }
+    page.add(&vault_group);
 
     page.upcast()
 }

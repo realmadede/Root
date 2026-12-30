@@ -1,5 +1,17 @@
 use crate::model::state::ThemePreference;
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+/// Subset of user-editable settings persisted to `$XDG_CONFIG_HOME/root/settings.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PersistedSettings {
+    theme: ThemePreference,
+    max_traversal_depth: usize,
+    max_entries_limit: usize,
+    traversal_timeout_seconds: u64,
+    notifications_enabled: bool,
+}
 
 /// Application settings view-model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,5 +105,59 @@ impl SettingsViewModel {
     /// Toggles desktop notifications.
     pub fn set_notifications_enabled(&mut self, enabled: bool) {
         self.notifications_enabled = enabled;
+    }
+
+    /// Resolves `$XDG_CONFIG_HOME/root/settings.json` (falling back to `$HOME/.config/root/settings.json`).
+    pub fn settings_file_path() -> PathBuf {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let home = std::env::var_os("HOME").unwrap_or_default();
+                PathBuf::from(home).join(".config")
+            });
+        base.join("root").join("settings.json")
+    }
+
+    /// Loads persisted user preferences from disk if the file exists and is valid.
+    pub fn load_from_disk(&mut self) {
+        let path = Self::settings_file_path();
+        let Ok(content) = fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(persisted) = serde_json::from_str::<PersistedSettings>(&content) else {
+            return;
+        };
+        self.theme = persisted.theme;
+        let _ = self.set_inspection_budgets(
+            persisted.max_traversal_depth,
+            persisted.max_entries_limit,
+            persisted.traversal_timeout_seconds,
+        );
+        self.notifications_enabled = persisted.notifications_enabled;
+    }
+
+    /// Saves current user preferences to `$XDG_CONFIG_HOME/root/settings.json` with mode `0o600`.
+    pub fn save_to_disk(&self) -> Result<(), String> {
+        let path = Self::settings_file_path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let persisted = PersistedSettings {
+            theme: self.theme,
+            max_traversal_depth: self.max_traversal_depth,
+            max_entries_limit: self.max_entries_limit,
+            traversal_timeout_seconds: self.traversal_timeout_seconds,
+            notifications_enabled: self.notifications_enabled,
+        };
+        let json = serde_json::to_string_pretty(&persisted).map_err(|e| e.to_string())?;
+        fs::write(&path, json).map_err(|e| e.to_string())?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+
+        Ok(())
     }
 }

@@ -170,9 +170,82 @@ impl ScheduleViewModel {
         Ok(config)
     }
 
-    /// Disables scheduled inspections.
+    /// Disables scheduled inspections in view-model state.
     pub fn disable(&mut self) {
         self.enabled = false;
+    }
+
+    /// Authorizes, persists `schedule.json`, and installs/enables the native user scheduler
+    /// (e.g. `systemd --user` timer on Linux).
+    pub fn apply_enable(
+        &mut self,
+        interval: ScheduleInterval,
+        profile: InspectionProfile,
+        targets: Vec<PathBuf>,
+        notify: bool,
+        ac_only: bool,
+    ) -> Result<ScheduleConfig, String> {
+        let config = self.authorize_and_enable(interval, profile, targets, notify, ac_only)?;
+
+        let config_path = Self::get_config_path();
+        if let Some(parent) = config_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let json = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+        std::fs::write(&config_path, json).map_err(|e| e.to_string())?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&config_path, std::fs::Permissions::from_mode(0o600));
+        }
+
+        let scheduler = NativeScheduler::new();
+        if scheduler.backend_available() {
+            let exec_path = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("root")))
+                .filter(|p| p.exists())
+                .unwrap_or_else(|| PathBuf::from("/usr/bin/root"));
+            scheduler
+                .install(
+                    &exec_path,
+                    &config.interval,
+                    config.catch_up,
+                    config.ac_power_only,
+                )
+                .map_err(|e| e.to_string())?;
+            scheduler.enable().map_err(|e| e.to_string())?;
+            self.next_trigger_display = scheduler.next_trigger();
+        }
+
+        Ok(config)
+    }
+
+    /// Disables the native user scheduler timer and updates persisted `schedule.json`.
+    pub fn apply_disable(&mut self) -> Result<(), String> {
+        self.enabled = false;
+
+        let scheduler = NativeScheduler::new();
+        if scheduler.backend_available() {
+            let _ = scheduler.disable();
+            self.next_trigger_display = scheduler.next_trigger();
+        }
+
+        let config_path = Self::get_config_path();
+        if config_path.exists() {
+            if let Ok(file) = File::open(&config_path) {
+                let reader = BufReader::new(file);
+                if let Ok(mut config) = serde_json::from_reader::<_, ScheduleConfig>(reader) {
+                    config.enabled = false;
+                    if let Ok(json) = serde_json::to_string_pretty(&config) {
+                        let _ = std::fs::write(&config_path, json);
+                    }
+                }
+            }
+        }
+
+        Ok(())
     }
 
     pub fn target_count(&self) -> usize {

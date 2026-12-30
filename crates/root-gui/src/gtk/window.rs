@@ -57,6 +57,208 @@ fn build_nav_row(item: NavigationItem) -> gtk4::ListBoxRow {
     row
 }
 
+/// Presents a modal libadwaita confirmation dialog with explicit Cancel / Confirm buttons.
+#[cfg(feature = "gtk")]
+fn present_confirm_dialog(
+    parent: &adw::ApplicationWindow,
+    title: &str,
+    body: &str,
+    confirm_label: &str,
+    destructive: bool,
+    on_confirm: Box<dyn Fn()>,
+) {
+    let dialog = adw::Window::builder()
+        .transient_for(parent)
+        .modal(true)
+        .resizable(false)
+        .default_width(420)
+        .title(title)
+        .build();
+
+    let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 16);
+    vbox.set_margin_top(20);
+    vbox.set_margin_bottom(20);
+    vbox.set_margin_start(20);
+    vbox.set_margin_end(20);
+
+    let title_lbl = gtk4::Label::new(Some(title));
+    title_lbl.add_css_class("title-2");
+    title_lbl.set_xalign(0.0);
+
+    let body_lbl = gtk4::Label::new(Some(body));
+    body_lbl.set_wrap(true);
+    body_lbl.set_xalign(0.0);
+
+    let btn_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    btn_row.set_halign(gtk4::Align::End);
+
+    let cancel_btn = gtk4::Button::with_label("Cancel");
+    let confirm_btn = gtk4::Button::with_label(confirm_label);
+    confirm_btn.add_css_class(if destructive {
+        "destructive-action"
+    } else {
+        "suggested-action"
+    });
+
+    {
+        let dlg = dialog.clone();
+        cancel_btn.connect_clicked(move |_| dlg.close());
+    }
+    {
+        let dlg = dialog.clone();
+        confirm_btn.connect_clicked(move |_| {
+            dlg.close();
+            on_confirm();
+        });
+    }
+
+    btn_row.append(&cancel_btn);
+    btn_row.append(&confirm_btn);
+
+    vbox.append(&title_lbl);
+    vbox.append(&body_lbl);
+    vbox.append(&btn_row);
+
+    dialog.set_content(Some(&vbox));
+    dialog.present();
+}
+
+/// Helper rebuilding the Resources view with Quarantine & Undo Vault controls.
+#[cfg(feature = "gtk")]
+fn populate_resources_container(
+    container: &gtk4::Box,
+    controller: &Rc<RefCell<RootAppController>>,
+    toast_overlay: &adw::ToastOverlay,
+    window: &adw::ApplicationWindow,
+) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
+    let vm_snapshot = controller.borrow().resources_vm.clone();
+    let vault_entries = crate::vault::list_verified_vault_entries();
+
+    let ctrl_q = controller.clone();
+    let box_q = container.clone();
+    let toast_q = toast_overlay.clone();
+    let win_q = window.clone();
+
+    let ctrl_u = controller.clone();
+    let box_u = container.clone();
+    let toast_u = toast_overlay.clone();
+    let win_u = window.clone();
+
+    let ctrl_p = controller.clone();
+    let box_p = container.clone();
+    let toast_p = toast_overlay.clone();
+    let win_p = window.clone();
+
+    let callbacks = ResourcesCallbacks {
+        on_quarantine: Rc::new(move |target_path| {
+            let ctrl_inner = ctrl_q.clone();
+            let box_inner = box_q.clone();
+            let toast_inner = toast_q.clone();
+            let win_inner = win_q.clone();
+            let body = format!(
+                "Atomically move '{}' into the local quarantine vault? You can restore it anytime via Undo.",
+                target_path.display()
+            );
+            present_confirm_dialog(
+                &win_q,
+                "Quarantine Resource?",
+                &body,
+                "Quarantine",
+                false,
+                Box::new(move || {
+                    let msg = match crate::vault::quarantine_file(&target_path) {
+                        Ok(tx_id) => format!("Quarantined successfully (TX: {})", tx_id),
+                        Err(err) => format!("Quarantine blocked: {}", err),
+                    };
+                    populate_resources_container(&box_inner, &ctrl_inner, &toast_inner, &win_inner);
+                    toast_inner.add_toast(adw::Toast::new(&msg));
+                }),
+            );
+        }),
+        on_undo: Rc::new(move |tx_id| {
+            let msg = match crate::vault::undo_transaction(&tx_id) {
+                Ok(restored) => format!("Restored '{}'", restored.display()),
+                Err(err) => format!("Undo failed: {}", err),
+            };
+            populate_resources_container(&box_u, &ctrl_u, &toast_u, &win_u);
+            toast_u.add_toast(adw::Toast::new(&msg));
+        }),
+        on_purge: Rc::new(move |tx_id| {
+            let ctrl_inner = ctrl_p.clone();
+            let box_inner = box_p.clone();
+            let toast_inner = toast_p.clone();
+            let win_inner = win_p.clone();
+            let body = format!(
+                "Permanently remove transaction '{}' from the quarantine vault? This action cannot be undone.",
+                tx_id
+            );
+            present_confirm_dialog(
+                &win_p,
+                "Permanently Purge Quarantined Item?",
+                &body,
+                "Purge",
+                true,
+                Box::new(move || {
+                    let msg = match crate::vault::purge_transaction(&tx_id) {
+                        Ok(()) => format!("Purged transaction '{}' from vault", tx_id),
+                        Err(err) => format!("Purge failed: {}", err),
+                    };
+                    populate_resources_container(&box_inner, &ctrl_inner, &toast_inner, &win_inner);
+                    toast_inner.add_toast(adw::Toast::new(&msg));
+                }),
+            );
+        }),
+    };
+
+    container.append(&build_resources_view_interactive(
+        &vm_snapshot,
+        &vault_entries,
+        Some(callbacks),
+    ));
+}
+
+/// Helper rebuilding the Settings view with persistent theme preference saving.
+#[cfg(feature = "gtk")]
+fn populate_settings_container(
+    container: &gtk4::Box,
+    controller: &Rc<RefCell<RootAppController>>,
+    toast_overlay: &adw::ToastOverlay,
+) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
+    let vm_snapshot = controller.borrow().settings_vm.clone();
+    let ctrl_theme = controller.clone();
+    let box_theme = container.clone();
+    let toast_theme = toast_overlay.clone();
+
+    let callbacks = SettingsCallbacks {
+        on_theme_changed: Rc::new(move |theme| {
+            let save_res = {
+                let mut ctrl = ctrl_theme.borrow_mut();
+                ctrl.settings_vm.set_theme(theme);
+                ctrl.settings_vm.save_to_disk()
+            };
+            populate_settings_container(&box_theme, &ctrl_theme, &toast_theme);
+            let msg = match save_res {
+                Ok(()) => "Appearance preference saved".to_string(),
+                Err(e) => format!("Theme applied (save warning: {})", e),
+            };
+            toast_theme.add_toast(adw::Toast::new(&msg));
+        }),
+    };
+
+    container.append(&build_settings_view_interactive(
+        &vm_snapshot,
+        Some(callbacks),
+    ));
+}
+
 /// Helper rebuilding the Activity view with live read-only Mode C controls.
 #[cfg(feature = "gtk")]
 fn populate_activity_container(
@@ -83,12 +285,12 @@ fn populate_activity_container(
             let msg = {
                 let mut ctrl = ctrl_toggle.borrow_mut();
                 if enable {
-                    match ctrl.activity_vm.start() {
-                        Ok(()) => "Live monitoring started (read-only Mode C)".to_string(),
+                    match ctrl.start_live_monitoring() {
+                        Ok(()) => "Live monitoring started (Mode C worker active)".to_string(),
                         Err(err) => format!("Cannot start monitoring: {}", err),
                     }
                 } else {
-                    ctrl.activity_vm.stop();
+                    ctrl.stop_live_monitoring();
                     "Live monitoring stopped".to_string()
                 }
             };
@@ -146,14 +348,16 @@ fn populate_schedule_container(
                     let ac_only = ctrl.schedule_vm.ac_power_only;
                     match ctrl
                         .schedule_vm
-                        .authorize_and_enable(interval, profile, targets, notify, ac_only)
+                        .apply_enable(interval, profile, targets, notify, ac_only)
                     {
-                        Ok(_) => "Scheduled inspection enabled (read-only Mode B)".to_string(),
+                        Ok(_) => "Scheduled inspection enabled (systemd user timer)".to_string(),
                         Err(err) => format!("Cannot enable schedule: {}", err),
                     }
                 } else {
-                    ctrl.schedule_vm.disable();
-                    "Scheduled inspection disabled".to_string()
+                    match ctrl.schedule_vm.apply_disable() {
+                        Ok(()) => "Scheduled inspection disabled".to_string(),
+                        Err(err) => format!("Disable warning: {}", err),
+                    }
                 }
             };
             populate_schedule_container(&box_toggle, &ctrl_toggle, &toast_toggle);
@@ -186,6 +390,17 @@ fn populate_schedule_container(
 #[cfg(feature = "gtk")]
 pub fn build_and_present_window(app: &adw::Application) {
     let controller = Rc::new(RefCell::new(RootAppController::new()));
+
+    // Apply persisted appearance preference on startup
+    {
+        let theme = controller.borrow().settings_vm.theme;
+        let scheme = match theme {
+            crate::model::state::ThemePreference::SystemDefault => adw::ColorScheme::Default,
+            crate::model::state::ThemePreference::ForceLight => adw::ColorScheme::ForceLight,
+            crate::model::state::ThemePreference::ForceDark => adw::ColorScheme::ForceDark,
+        };
+        adw::StyleManager::default().set_color_scheme(scheme);
+    }
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -274,11 +489,11 @@ pub fn build_and_present_window(app: &adw::Application) {
     footer_box.set_margin_start(12);
     footer_box.set_margin_end(12);
 
-    let badge = gtk4::Label::new(Some("READ-ONLY"));
+    let badge = gtk4::Label::new(Some("GUARDIAN"));
     badge.add_css_class("tag");
     badge.add_css_class("success");
 
-    let status_lbl = gtk4::Label::new(Some("Production Safety"));
+    let status_lbl = gtk4::Label::new(Some("Quarantine-First"));
     status_lbl.add_css_class("dim-label");
     status_lbl.set_xalign(0.0);
 
@@ -356,13 +571,13 @@ pub fn build_and_present_window(app: &adw::Application) {
     {
         let ctrl = controller.borrow();
         overview_container.append(&build_overview_view(&ctrl.overview_vm));
-        resources_container.append(&build_resources_view(&ctrl.resources_vm));
         agents_container.append(&build_agents_view(&ctrl.agents_vm));
         processes_container.append(&build_processes_view(&ctrl.processes_vm));
-        settings_container.append(&build_settings_view(&ctrl.settings_vm));
     }
+    populate_resources_container(&resources_container, &controller, &toast_overlay, &window);
     populate_activity_container(&activity_container, &controller, &toast_overlay);
     populate_schedule_container(&schedule_container, &controller, &toast_overlay);
+    populate_settings_container(&settings_container, &controller, &toast_overlay);
 
     view_stack.add_named(
         &overview_container,
@@ -586,57 +801,85 @@ pub fn build_and_present_window(app: &adw::Application) {
         let res_box = resources_container;
         let agents_box = agents_container;
         let overview_box = overview_container;
+        let activity_box = activity_container;
         let toast_overlay_clone = toast_overlay.clone();
+        let window_poll = window.clone();
 
         glib::timeout_add_local(Duration::from_millis(200), move || {
-            let mut ctrl = ctrl_clone.borrow_mut();
-            let prev_state = ctrl.state.scan_state.clone();
-            ctrl.poll_worker_messages();
+            let (scan_completed, scan_failed, scan_cancelled, activity_needs_refresh) = {
+                let mut ctrl = ctrl_clone.borrow_mut();
+                let prev_state = ctrl.state.scan_state.clone();
+                ctrl.poll_worker_messages();
 
-            if let (
-                crate::model::state::ScanExecutionState::Scanning { .. },
-                crate::model::state::ScanExecutionState::Completed { total_items, .. },
-            ) = (&prev_state, &ctrl.state.scan_state)
-            {
-                let items_count = *total_items;
-                while let Some(child) = res_box.first_child() {
-                    res_box.remove(&child);
-                }
-                res_box.append(&build_resources_view(&ctrl.resources_vm));
+                let completed = if let (
+                    crate::model::state::ScanExecutionState::Scanning { .. },
+                    crate::model::state::ScanExecutionState::Completed { total_items, .. },
+                ) = (&prev_state, &ctrl.state.scan_state)
+                {
+                    let items_count = *total_items;
+                    while let Some(child) = agents_box.first_child() {
+                        agents_box.remove(&child);
+                    }
+                    agents_box.append(&build_agents_view(&ctrl.agents_vm));
 
-                while let Some(child) = agents_box.first_child() {
-                    agents_box.remove(&child);
-                }
-                agents_box.append(&build_agents_view(&ctrl.agents_vm));
+                    while let Some(child) = overview_box.first_child() {
+                        overview_box.remove(&child);
+                    }
+                    overview_box.append(&build_overview_view(&ctrl.overview_vm));
+                    Some(items_count)
+                } else {
+                    None
+                };
 
-                while let Some(child) = overview_box.first_child() {
-                    overview_box.remove(&child);
-                }
-                overview_box.append(&build_overview_view(&ctrl.overview_vm));
+                let failed = if let (
+                    crate::model::state::ScanExecutionState::Scanning { .. },
+                    crate::model::state::ScanExecutionState::Failed { error, .. },
+                ) = (&prev_state, &ctrl.state.scan_state)
+                {
+                    Some(error.clone())
+                } else {
+                    None
+                };
 
+                let cancelled = matches!(
+                    (&prev_state, &ctrl.state.scan_state),
+                    (
+                        crate::model::state::ScanExecutionState::Scanning { .. },
+                        crate::model::state::ScanExecutionState::Cancelled { .. }
+                    )
+                );
+
+                let dirty = ctrl.activity_dirty;
+                ctrl.activity_dirty = false;
+                (completed, failed, cancelled, dirty)
+            };
+
+            if let Some(items_count) = scan_completed {
+                populate_resources_container(
+                    &res_box,
+                    &ctrl_clone,
+                    &toast_overlay_clone,
+                    &window_poll,
+                );
                 toast_overlay_clone.add_toast(adw::Toast::new(&format!(
                     "Resource discovery completed: {} findings",
                     items_count
                 )));
             }
 
-            if let (
-                crate::model::state::ScanExecutionState::Scanning { .. },
-                crate::model::state::ScanExecutionState::Failed { error, .. },
-            ) = (&prev_state, &ctrl.state.scan_state)
-            {
+            if let Some(error) = scan_failed {
                 toast_overlay_clone.add_toast(adw::Toast::new(&format!(
                     "Discovery scan failed: {}",
                     error
                 )));
             }
 
-            if let (
-                crate::model::state::ScanExecutionState::Scanning { .. },
-                crate::model::state::ScanExecutionState::Cancelled { .. },
-            ) = (&prev_state, &ctrl.state.scan_state)
-            {
+            if scan_cancelled {
                 toast_overlay_clone.add_toast(adw::Toast::new("Discovery scan cancelled"));
+            }
+
+            if activity_needs_refresh {
+                populate_activity_container(&activity_box, &ctrl_clone, &toast_overlay_clone);
             }
 
             glib::ControlFlow::Continue
