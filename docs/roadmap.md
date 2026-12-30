@@ -42,8 +42,8 @@ gantt
 
 ## 3. Detailed Phase Breakdown
 
-### Phase 00: Foundation, Research, Architecture, Security, Design (Current)
-- **Status**: **COMPLETE / READY FOR REVIEW**
+### Phase 00: Foundation, Research, Architecture, Security, Design — COMPLETED
+- **Status**: COMPLETE
 - **Deliverables**: Comprehensive research documentation, threat model, cleanup eligibility policy, hybrid architecture, platform abstraction traits, sandboxed testing strategy, Designing-Skills GUI foundation, agent development rules, and acceptance report.
 - **Gate**: No production code written. 100% documentation coverage.
 
@@ -184,7 +184,7 @@ gantt
 - **Status**: COMPLETE
 - **Primary Goal**: Validate, integrate, test, and refine Root's native GTK4/libadwaita desktop application on real Linux desktops (Kali Linux Rolling with GNOME on Wayland).
 - **Key Accomplishments**:
-  - Validated native GTK4 and libadwaita compilation with `default = ["gtk"]` and clean headless fallback (`--no-default-features`) for CI.
+  - Validated native GTK4 and libadwaita compilation with optional `gtk` feature (`default = []`) and clean headless compilation for CI.
   - Implemented real GTK view modules across all seven tabs (`Overview`, `Resources`, `Agents`, `Processes`, `Activity`, `Schedule`, `Settings`) displaying live kernel and discovery telemetry.
   - Added Pango markup character escaping (`escape_markup`), eliminating all GTK markup parsing warnings on ampersands and special characters.
   - Integrated `AdwStyleManager` theme switching (System Default, Force Light, Force Dark).

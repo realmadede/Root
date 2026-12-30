@@ -108,8 +108,11 @@ pub fn run_doctor() -> Result<()> {
         println!("  Full Thrashing   : {:>6.2}%", press.full_10s_pct);
     }
 
-    println!("\nActive Governance Phase:");
-    println!("  Phase Status     : Phase 13 (Read-Only Hardening and Classification Safety)");
+    println!("\nActive Governance Status:");
+    println!(
+        "  Release Version  : v{} (Production Read-Only Safety Boundary)",
+        env!("CARGO_PKG_VERSION")
+    );
     println!(
         "  Safety Policy    : Production Read-Only (Deterministic Inspection; Mutation Disabled)"
     );

@@ -78,7 +78,6 @@ crates/
 ├── root-guardian/      # Security engine, 11-stage decision pipeline, descriptor pinning, recovery journal
 │   ├── src/authorization.rs # 11-stage pipeline, ConsentRecord, descriptor revalidation
 │   ├── src/crypto.rs        # Incremental FIPS 180-4 streaming Sha256Hasher, sha256_stream (64 KiB)
-│   ├── src/descriptor.rs    # Descriptor-relative safety operations
 │   ├── src/engine.rs        # TransactionEngine coordinating descriptor-pinned quarantine & restoration
 │   ├── src/fault.rs         # Synthetic fault injection framework (FaultInterceptor)
 │   ├── src/journal.rs       # Versioned framed recovery journal with CRC-32 integrity & fsync ordering
@@ -123,7 +122,6 @@ sequenceDiagram
     participant Core as root-core
     participant Guardian as root-guardian
     participant Platform as root-platform
-    participant Audit as root-audit
     participant Disk as Target Filesystem
 
     User->>Core: Request Action (e.g. Quarantine Candidate)
@@ -134,9 +132,9 @@ sequenceDiagram
 
     Core->>Disk: Atomic Rename into Quarantine (~/.local/state/root/quarantine)
     Disk-->>Core: Rename Success
-    Core->>Audit: Record Rollback Journal Entry (Path, Size, SHA256, Timestamp)
-    Audit-->>Core: Journal Flushed & fsync'd
-    Core-->>User: Success Notification with 'root undo' Token
+    Core->>Guardian: Record Framed Journal Entry (Path, Size, SHA256, CRC-32)
+    Guardian-->>Core: Journal Flushed & fsync'd
+    Core-->>User: Success Notification with Transaction ID
 ```
 
 ### The 6 Stages:
@@ -145,7 +143,7 @@ sequenceDiagram
 3. **Pre-Flight Validation**: `root-guardian` ensures paths do not cross mount boundaries, escape via symlinks, or violate git safety invariants. Ownership (UID/GID) and process/filesystem identities are independently validated.
 4. **Interactive Consent**: User reviews findings with transparent "Why" explanations; explicit confirmation required for non-transient items.
 5. **Quarantine Movement**: Candidates are moved using `renameat2(RENAME_NOREPLACE)` on the same filesystem. For cross-filesystem operations, atomic rename is impossible; a verified copy-check-unlink transaction is required with complete metadata preservation.
-6. **Journaling & Recovery Tracking**: `root-audit` records cryptographic hashes, path maps, ownership, permissions, and timestamps. Note that recovery cannot be guaranteed in every circumstance (e.g. occupied destination, unmounted mounts, deleted parent trees).
+6. **Journaling & Recovery Tracking**: `root-guardian` (`RecoveryJournal`) records CRC-32 framed entries with cryptographic hashes, path maps, ownership, permissions, and timestamps. Note that recovery cannot be guaranteed in every circumstance (e.g. occupied destination, unmounted mounts, deleted parent trees).
 
 ---
 

@@ -5,14 +5,17 @@
 
 pub mod discovery;
 pub mod error;
+#[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod model;
 
 pub use discovery::{
     DiscoveryContext, DiscoveryEngine, DiscoveryFilter, DiscoveryFinding, DiscoveryReport,
-    DiscoveryRule, DiscoverySummary, DiscoveryTargetId, LifecycleAssessment, LifecycleState,
-    ProcessAttribution, ResourceClassifier, RuleRegistry, TargetKind,
+    DiscoveryRule, DiscoverySummary, DiscoveryTargetId, GitSafetyCache, GitWorktreeStatus,
+    LifecycleAssessment, LifecycleState, ProcessAttribution, ResourceClassifier, RuleRegistry,
+    TargetKind,
 };
 pub use error::{Result, RootError};
+#[cfg(any(test, feature = "fixtures"))]
 pub use fixtures::SyntheticFixture;
 pub use model::*;

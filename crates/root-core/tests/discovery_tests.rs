@@ -1268,3 +1268,112 @@ fn test_phase14_storage_accounting_integrity_and_hard_links() {
     assert_eq!(report_active.summary.active_lifecycle_count, 1);
     assert_eq!(report_active.summary.reclaimable_bytes_estimate, 0);
 }
+
+#[test]
+fn test_fr07_git_dirty_worktree_upgrades_build_artifact_to_strictly_protected() {
+    use std::process::Command;
+
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let repo_dir = temp.path().join("sample_repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    // Initialize a real Git repo with one clean commit
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo_dir)
+        .status();
+    if !matches!(init, Ok(s) if s.success()) {
+        // Skip gracefully only if git is not installed in the test environment
+        return;
+    }
+    Command::new("git")
+        .args(["config", "user.email", "test@example.com"])
+        .current_dir(&repo_dir)
+        .status()
+        .unwrap();
+    Command::new("git")
+        .args(["config", "user.name", "Root Test"])
+        .current_dir(&repo_dir)
+        .status()
+        .unwrap();
+
+    std::fs::write(repo_dir.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(repo_dir.join("main.rs"), "fn main() {}\n").unwrap();
+    Command::new("git")
+        .args(["add", ".gitignore", "main.rs"])
+        .current_dir(&repo_dir)
+        .status()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-q", "-m", "initial"])
+        .current_dir(&repo_dir)
+        .status()
+        .unwrap();
+
+    let artifact_path = repo_dir.join("target").join("debug").join("app.bin");
+    std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
+    std::fs::write(&artifact_path, vec![0u8; 4096]).unwrap();
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let meta = ResourceMetadata {
+        file_type: FileType::RegularFile,
+        storage: StorageMeasurement::from_raw(4096, 8, 1),
+        mtime_epoch_secs: now - 86_400 * 30,
+        atime_epoch_secs: now - 86_400 * 30,
+        ctime_epoch_secs: now - 86_400 * 30,
+        permissions_mode: 0o644,
+    };
+
+    let policy = GuardianPolicy::new();
+    let filter = DiscoveryFilter::default();
+    let capabilities = PlatformCapabilities::unknown();
+    let entries = vec![(artifact_path.clone(), meta.clone(), 1, 7001)];
+
+    // 1. Clean Git repo: target/debug/app.bin remains UserConfirmRequired
+    let ctx_clean = DiscoveryContext::new(
+        vec![repo_dir.clone()],
+        &filter,
+        1000,
+        &[],
+        capabilities.clone(),
+    );
+    let clean_report =
+        DiscoveryEngine::evaluate_findings(&entries, &ctx_clean, &|t, tier, a, uid| {
+            policy.evaluate(t, tier, a, uid)
+        })
+        .expect("clean evaluation");
+    assert_eq!(clean_report.findings.len(), 1);
+    assert_eq!(
+        clean_report.findings[0].protection_tier,
+        ProtectionTier::UserConfirmRequired
+    );
+
+    // 2. Dirty Git repo (uncommitted edit to tracked file): upgraded to StrictlyProtected
+    std::fs::write(
+        repo_dir.join("main.rs"),
+        "fn main() { println!(\"dirty\"); }\n",
+    )
+    .unwrap();
+    let ctx_dirty = DiscoveryContext::new(vec![repo_dir.clone()], &filter, 1000, &[], capabilities);
+    let dirty_report =
+        DiscoveryEngine::evaluate_findings(&entries, &ctx_dirty, &|t, tier, a, uid| {
+            policy.evaluate(t, tier, a, uid)
+        })
+        .expect("dirty evaluation");
+    assert_eq!(dirty_report.findings.len(), 1);
+    assert_eq!(
+        dirty_report.findings[0].protection_tier,
+        ProtectionTier::StrictlyProtected
+    );
+    assert_eq!(
+        dirty_report.findings[0].proposed_action,
+        ProposedAction::Ignore
+    );
+    assert_eq!(dirty_report.summary.reclaimable_bytes_estimate, 0);
+    assert!(dirty_report.findings[0]
+        .evidence_explanation
+        .contains("Git safety invariant (FR-07)"));
+}

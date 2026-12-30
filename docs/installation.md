@@ -111,3 +111,50 @@ The compiled executables will be located in:
 2. Run `root status` to verify host memory and resource accounting.
 3. Run `root-gui` or open "Root" from the GNOME application overview.
 4. Verify that `root schedule status` reports `[DISABLED by default]`.
+
+
+---
+
+## Uninstallation
+
+Root removes binaries, manual pages, application launchers, and desktop icons while preserving personal configuration, preferences, and scan history by default.
+
+### Debian Package Removal
+
+```bash
+# Standard removal (preserves user configuration)
+sudo apt remove root
+
+# Complete package purge
+sudo apt purge root
+```
+
+Package removal deletes `/usr/bin/root`, `/usr/bin/root-gui`, desktop entries, AppStream metadata, icons, and man pages, then updates desktop and icon caches. Debian package scripts never touch user home directories (`$HOME`).
+
+### Portable Archive Uninstallation
+
+```bash
+# From the extracted distribution archive directory:
+./uninstall.sh
+
+# Or with a custom installation prefix:
+PREFIX=/opt/root ./uninstall.sh
+```
+
+### Cleaning User State and Preferences (Optional)
+
+```bash
+# Remove cached scan reports and history
+rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/root"
+rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/root"
+
+# Remove user configuration and preferences
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/root"
+
+# Remove user-level scheduled inspection timers (if enabled)
+systemctl --user stop root-inspect.timer 2>/dev/null || true
+systemctl --user disable root-inspect.timer 2>/dev/null || true
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/root-inspect.service"
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/root-inspect.timer"
+systemctl --user daemon-reload 2>/dev/null || true
+```

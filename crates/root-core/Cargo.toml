@@ -7,11 +7,17 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+fixtures = ["dep:tempfile"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
+root-core = { path = ".", features = ["fixtures"] }
 root-guardian = { path = "../root-guardian" }
+tempfile.workspace = true

@@ -694,6 +694,7 @@ dependencies = [
 name = "root-core"
 version = "0.1.0-rc.1"
 dependencies = [
+ "root-core",
  "root-guardian",
  "serde",
  "serde_json",

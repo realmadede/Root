@@ -33,8 +33,8 @@ Root is designed from the ground up as a **zero-elevated-privilege utility**.
 | **Cryptographic Consent Records** | Interactive user confirmations are bound by cryptographic nonces, target resource IDs, exact canonical paths, approved action constraints, and Unix epoch expiration timestamps (default 60s TTL). |
 | **Continuous Assurance** | Automated CI checks (`.github/scripts/check_invariants.py`) verify 12 invariants including zero emojis, headless isolation, no CLI mutation commands, no non-Linux mutation exports, no unrestricted deletions, no hidden mutation environment variables, and SHA-pinned supply-chain workflows, backed by unit tests in `test_invariants.py`. |
 
-For the full architectural threat model, see [docs/threat-model.md](docs/threat-model.md) and [docs/phase-11-mutation-threat-model.md](docs/phase-11-mutation-threat-model.md).
-For the authorization model and transaction guarantees, see [docs/phase-11-authorization-model.md](docs/phase-11-authorization-model.md) and [docs/phase-11-transaction-guarantees.md](docs/phase-11-transaction-guarantees.md).
+For the full architectural threat model, see [docs/threat-model.md](docs/threat-model.md).
+For the authorization pipeline, descriptor pinning, and transaction durability guarantees, see [docs/guardian-safety.md](docs/guardian-safety.md).
 
 ---
 

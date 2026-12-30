@@ -211,7 +211,7 @@ fn build_rule_explanation(
         ),
         protection_tier: rule.default_tier,
         guardian_decision: format!(
-            "Default Tier: {:?}. In Phase 05, all production mutations are rejected.",
+            "Default Tier: {:?}. All production mutations are rejected under Read-Only Safety Mode.",
             rule.default_tier
         ),
         permitted_actions: permitted,
@@ -335,7 +335,7 @@ fn build_path_explanation(
         ),
         protection_tier: rule.default_tier,
         guardian_decision: format!(
-            "Guardian Policy: {:?}. Phase 05 enforces production read-only safety.",
+            "Guardian Policy: {:?}. Production read-only safety is enforced.",
             rule.default_tier
         ),
         permitted_actions: permitted,

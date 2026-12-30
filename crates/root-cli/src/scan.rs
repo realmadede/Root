@@ -368,7 +368,7 @@ fn render_terminal_report(root_path: &Path, report: &ScanReport) {
         }
     );
     println!(
-        "\n  Guardian Policy Invariant   : ALL MUTATIONS REJECTED (Phase 02 Read-Only Enforcement)"
+        "\n  Guardian Policy Invariant   : ALL MUTATIONS REJECTED (Production Read-Only Enforcement)"
     );
     println!("  Audit Conclusion            : 0 files moved. 0 files modified. Host completely untouched.");
     println!("==========================================================================================");

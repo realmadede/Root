@@ -386,7 +386,7 @@ pub fn run_inspect_transactions(journal_path: Option<PathBuf>, json_output: bool
         interrupted_count: interrupted.len(),
         records: records.clone(),
         interrupted_transactions: interrupted.clone(),
-        safety_policy: "Quarantine transactions are restricted to isolated synthetic test fixtures in Phase 05. Production cleanup is disabled.".to_string(),
+        safety_policy: "Quarantine transactions are restricted to isolated synthetic test fixtures. Production cleanup is disabled.".to_string(),
     };
 
     if json_output {

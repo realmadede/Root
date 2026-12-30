@@ -1,10 +1,10 @@
 # Root: Secure System Resource Inspection
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform: Linux (Tier 1) | macOS & Windows (Tier 3)](https://img.shields.io/badge/Platform-Linux%20(Tier%201)%20%7C%20macOS%20%26%20Windows%20(Tier%203)-red.svg)](docs/phase-12-platform-readiness.md)
+[![Platform: Linux (Tier 1) | macOS & Windows (Tier 3)](https://img.shields.io/badge/Platform-Linux%20(Tier%201)%20%7C%20macOS%20%26%20Windows%20(Tier%203)-red.svg)](docs/platform.md)
 [![Rust: 1.85+](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](ARCHITECTURE.md)
-[![Status: v0.1.0-rc.1 Release Candidate](https://img.shields.io/badge/Status-v0.1.0--rc.1%20Release%20Candidate-emerald.svg)](docs/reports/final-v0.1.0-rc.1-evidence-reconciliation.md)
-[![Tests: 434 Passing](https://img.shields.io/badge/Tests-434%20Passing-brightgreen.svg)](docs/reports/final-v0.1.0-rc.1-evidence-reconciliation.md)
+[![Status: v0.1.0-rc.1 Release Candidate](https://img.shields.io/badge/Status-v0.1.0--rc.1%20Release%20Candidate-emerald.svg)](CHANGELOG.md)
+[![Tests: Passing](https://img.shields.io/badge/Tests-Passing-brightgreen.svg)](docs/testing-strategy.md)
 
 **Root** is a deterministic, lightweight, security-first system utility engineered to help developers understand, audit, and safely inspect system resources accumulated through agentic and conversational coding workflows.
 
@@ -44,7 +44,7 @@ Root categorizes platform support into three operational tiers:
 | **Tier 2: Experimental Package** | None in v1.0 | None | None | N/A |
 | **Tier 3: Source Support Only** | macOS (Darwin x86_64 / arm64)<br>Windows 11 (x86_64) | Build from source via Cargo | Headless CLI (`root`) platform adapters | **Verified in CI**: Platform adapters compile and pass unit tests |
 
-For full platform matrix and capability breakdown, see [docs/phase-12-platform-readiness.md](docs/phase-12-platform-readiness.md).
+For full platform matrix and capability breakdown, see [docs/platform.md](docs/platform.md).
 
 ---
 
@@ -99,7 +99,7 @@ cargo build --release
 cargo build --release -p root-cli
 ```
 
-For complete installation details and troubleshooting, see [docs/installation.md](docs/installation.md) and [docs/uninstallation.md](docs/uninstallation.md).
+For complete installation and uninstallation details, see [docs/installation.md](docs/installation.md).
 
 ---
 
@@ -179,7 +179,7 @@ Root v1.0 enforces an uncompromising security architecture:
 4. **Unprivileged Scheduling**: Background scheduling operates strictly as an opt-in `systemd --user` service. It runs under the unprivileged user account and never executes without explicit operator configuration.
 5. **Dynamic Link Isolation**: The headless CLI executable (`root`) links exclusively to standard system libraries (`libc`), ensuring zero display server or GTK runtime dependencies on servers or containers.
 
-For comprehensive security analysis, see [SECURITY.md](SECURITY.md), [docs/threat-model.md](docs/threat-model.md), and [docs/phase-12-security-review.md](docs/phase-12-security-review.md).
+For comprehensive security analysis, see [SECURITY.md](SECURITY.md), [docs/threat-model.md](docs/threat-model.md), and [docs/guardian-safety.md](docs/guardian-safety.md).
 
 ---
 
@@ -269,46 +269,27 @@ All 434 unique Rust tests and all 12 continuous assurance invariants pass cleanl
 ### Core Specifications & Policies
 | Document | Purpose |
 |---|---|
-| [**ARCHITECTURE.md**](ARCHITECTURE.md) | High-level system architecture, crate boundaries, and transactional lifecycle. |
+| [**ARCHITECTURE.md**](ARCHITECTURE.md) | System architecture, crate topology, operating modes, and transactional lifecycle. |
 | [**SECURITY.md**](SECURITY.md) | Security policy, least-privilege guarantees, and vulnerability reporting. |
-| [**REQUIREMENTS.md**](REQUIREMENTS.md) | Functional, non-functional, and platform requirements. |
+| [**REQUIREMENTS.md**](REQUIREMENTS.md) | Functional, non-functional, and platform requirements with implementation status. |
 | [**CONTRIBUTING.md**](CONTRIBUTING.md) | Contribution workflow, code standards, and setup instructions. |
-| [**docs/threat-model.md**](docs/threat-model.md) | Deep threat model (path traversal, TOCTOU, symlinks, PID reuse, mount escapes). |
-| [**docs/cleanup-policy.md**](docs/cleanup-policy.md) | Classification policy, Git safety invariants, and quarantine semantics. |
-| [**docs/maintenance-safety-contract.md**](docs/maintenance-safety-contract.md) | Foundational maintenance safety contract, explicit consent, and state preservation. |
+| [**CHANGELOG.md**](CHANGELOG.md) | Milestone history across Phases 00–15 and pre-v1.0 hardening. |
+| [**docs/roadmap.md**](docs/roadmap.md) | Phased engineering roadmap and governance gates. |
+| [**docs/threat-model.md**](docs/threat-model.md) | Threat model (path traversal, TOCTOU, symlinks, PID reuse, mount escapes). |
+| [**docs/cleanup-policy.md**](docs/cleanup-policy.md) | Classification tiers, Git safety invariant, and quarantine semantics. |
+| [**docs/guardian-safety.md**](docs/guardian-safety.md) | Maintenance safety contract, 11-stage authorization pipeline, and journal durability. |
 
-### Packaging & Release Documentation
+### Architecture, Usage & Release Guides
 | Document | Purpose |
 |---|---|
-| [**docs/installation.md**](docs/installation.md) | Complete installation instructions for Debian `.deb`, tarball, and source. |
-| [**docs/uninstallation.md**](docs/uninstallation.md) | Clean removal instructions for all package and user formats. |
+| [**docs/cli-reference.md**](docs/cli-reference.md) | CLI command reference, output formats, and terminal invariants. |
+| [**docs/gui.md**](docs/gui.md) | Native GTK4/libadwaita desktop architecture and Designing-Skills foundation. |
+| [**docs/platform.md**](docs/platform.md) | Cross-platform abstraction layer and Tier 1–3 readiness matrix. |
+| [**docs/installation.md**](docs/installation.md) | Installation and uninstallation instructions (`.deb`, tarball, source). |
+| [**docs/testing-strategy.md**](docs/testing-strategy.md) | Sandboxed multi-tier testing and verification strategy. |
 | [**docs/release-process.md**](docs/release-process.md) | Repeatable release workflow, quality gates, and checksum verification. |
-| [**docs/reports/final-v0.1.0-rc.1-release-validation.md**](docs/reports/final-v0.1.0-rc.1-release-validation.md) | Comprehensive release validation, test metrics, and packaging audit. |
-| [**docs/reports/final-v0.1.0-rc.1-evidence-reconciliation.md**](docs/reports/final-v0.1.0-rc.1-evidence-reconciliation.md) | Final evidence reconciliation, boundary verification, and authorization gate. |
-
-### Milestone Completion Reports
-- [Phase 00 Completion Report](docs/phase-00-report.md): Foundation, Research, Architecture & Threat Model
-- [Phase 01 Completion Report](docs/phase-01-report.md): Core Models, Platform Traits & Synthetic Fixtures
-- [Phase 02 Completion Report](docs/phase-02-report.md): Linux Platform Engine (/proc, statvfs, PSS/USS)
-- [Phase 03 Completion Report](docs/phase-03-report.md): Agent & Development Tool Discovery Engine
-- [Phase 04 Completion Report](docs/phase-04-report.md): Guardian Security Engine & Quarantine Rollback
-- [Phase 05 Completion Report](docs/phase-05-report.md): Command Line Interface & Inspection Experience
-- [Phase 06 Completion Report](docs/phase-06-report.md): Scheduled Inspections & systemd User Units (Mode B)
-- [Phase 07 Completion Report](docs/phase-07-report.md): Live Event Monitoring Engine (Mode C)
-- [Phase 08 Completion Report](docs/phase-08-report.md): Native Desktop Application Architecture (GTK4/Libadwaita)
-- [Phase 09 Completion Report](docs/phase-09-report.md): Desktop Usability & Integration Validation
-- [Phase 10 Completion Report](docs/phase-10-report.md): Cross-Platform Expansion (macOS & Windows)
-- [Phase 11 Completion Report](docs/phase-11-report.md): Production Mutation Security Architecture & Adversarial Validation
-- [Phase 12 Completion Report](docs/phase-12-report.md): Production Hardening, Packaging, and Distribution
-- [Phase 13 Completion Report](docs/reports/phase-13-read-only-hardening.md): Read-Only Correctness, Classification Safety, and User Experience
-- [Phase 14 Completion Report](docs/reports/phase-14-evidence-attribution-readiness.md): Evidence Quality, Resource Attribution, and Maintenance Readiness
-- [Phase 14 Review Reconciliation](docs/reports/phase-14-review-reconciliation.md): Safety Contract Corrections and Test-Count Reconciliation
-- [Phase 15 Filesystem Safety Plan](docs/reports/phase-15-filesystem-safety-plan.md): Guardian Architecture and Filesystem Safety Plan
-- [Work Package 15.1 Report](docs/reports/wp-15.1-pinned-directory-abstraction.md): Pinned Directory Descriptor Abstraction (`openat2`)
-- [Work Package 15.2 Report](docs/reports/wp-15.2-descriptor-pinned-guardian-pipeline.md): Descriptor-Pinned Guardian Pipeline and Race-Resistance Verification
-- [Work Package 15.3 Report](docs/reports/wp-15.3-journal-durability-reconciliation.md): Framed Recovery Journal, Durability, and Crash-State Reconciliation
-- [Work Package 15.4 Report](docs/reports/wp-15.4-adversarial-verification.md): Synthetic Fault-Injection Framework and Adversarial Verification
-- [Work Package 15.5 Report](docs/reports/wp-15.5-continuous-assurance-audit.md): Continuous Assurance Audit and Security Gate
+| [**docs/research/agent-footprints.md**](docs/research/agent-footprints.md) | AI coding agent and developer toolchain storage/process footprints. |
+| [**docs/research/linux-resource-management.md**](docs/research/linux-resource-management.md) | Linux `/proc`, PSS/USS, PSI, cgroups v2, and `pidfd` research. |
 
 ---
 

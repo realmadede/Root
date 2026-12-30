@@ -299,7 +299,7 @@ fn render_discovery_terminal_report(scan_roots: &[PathBuf], report: &DiscoveryRe
         }
     );
     println!(
-        "\n  Guardian Policy Invariant     : ALL MUTATIONS REJECTED (Phase 03 Read-Only Discovery)"
+        "\n  Guardian Policy Invariant     : ALL MUTATIONS REJECTED (Production Read-Only Discovery)"
     );
     println!("  Safety Guarantee              : Zero files modified. Zero processes signaled. Audit only.");
     println!("==========================================================================================================");

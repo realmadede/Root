@@ -5,13 +5,27 @@ use std::{
     fs::{self, File},
     io::{Seek, SeekFrom, Write},
     os::unix::fs::PermissionsExt,
+    sync::OnceLock,
     time::Duration,
 };
 use tempfile::TempDir;
 
+/// Directs XDG_STATE_HOME to a process-scoped temporary directory so integration tests
+/// never overwrite the developer's host `~/.local/state/root/last_scan.json`.
+fn isolate_xdg_state() {
+    static STATE_DIR: OnceLock<TempDir> = OnceLock::new();
+    let dir = STATE_DIR.get_or_init(|| {
+        let tmp = TempDir::new().expect("create isolated XDG_STATE_HOME for CLI tests");
+        std::env::set_var("XDG_STATE_HOME", tmp.path());
+        tmp
+    });
+    let _ = dir;
+}
+
 // 1. CLI argument validation
 #[test]
 fn test_01_cli_argument_validation() {
+    isolate_xdg_state();
     assert!(run_with_args(["root", "doctor"]).is_ok());
     assert!(run_with_args(["root", "status"]).is_ok());
     assert!(run_with_args(["root", "inspect", "memory"]).is_ok());
@@ -354,6 +368,7 @@ fn test_21_scan_classification_consistency() {
     fs::write(&build_file, "binary").unwrap();
 
     // Run scan with json output
+    isolate_xdg_state();
     let res = run_with_args([
         "root",
         "scan",
@@ -377,6 +392,7 @@ fn test_21_scan_classification_consistency() {
 // 22. Phase 14 storage accounting consistency and conservative estimate semantics
 #[test]
 fn test_22_phase14_storage_accounting_consistency() {
+    isolate_xdg_state();
     let temp = TempDir::new().unwrap();
     let target_dir = temp.path().join("target").join("debug");
     fs::create_dir_all(&target_dir).unwrap();

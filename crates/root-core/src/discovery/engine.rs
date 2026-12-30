@@ -4,12 +4,16 @@ use std::path::PathBuf;
 use super::{
     classifier::ResourceClassifier,
     finding::{DiscoveryReport, DiscoverySummary},
+    git_safety::{GitSafetyCache, GitWorktreeStatus},
     lifecycle::LifecycleState,
     target::{DiscoveryTargetId, TargetKind},
 };
 use crate::{
     error::Result,
-    model::{FindingTarget, PlatformCapabilities, ProposedAction, ProtectionTier, SafetyDecision},
+    model::{
+        FindingTarget, PlatformCapabilities, ProposedAction, ProtectionTier, ResourceCandidate,
+        ResourceCategory, ResourceId, ResourceOwnership, SafetyDecision,
+    },
 };
 
 /// High-level filter configuration for a discovery pass.
@@ -81,6 +85,7 @@ impl DiscoveryEngine {
     ) -> Result<DiscoveryReport> {
         let mut findings = Vec::new();
         let mut counted_inodes = HashSet::new();
+        let mut git_safety = GitSafetyCache::new();
 
         // Pre-count occurrences of physical inodes to determine if multi-link files
         // have all references contained within the inspected scope.
@@ -100,7 +105,7 @@ impl DiscoveryEngine {
         };
 
         for (path, metadata, dev, ino) in entries {
-            let finding = ResourceClassifier::classify_entry_with_capabilities(
+            let mut finding = ResourceClassifier::classify_entry_with_capabilities(
                 path,
                 metadata,
                 *dev,
@@ -110,6 +115,47 @@ impl DiscoveryEngine {
                 Some(&ctx.capabilities),
                 policy,
             );
+
+            // FR-07 Git Safety Invariant: build artifacts and scratchpads residing inside
+            // a dirty Git working tree are automatically upgraded to StrictlyProtected.
+            let subject_to_git_guard = matches!(
+                finding.category,
+                ResourceCategory::BuildArtifact | ResourceCategory::AgentScratchpad
+            ) && matches!(
+                finding.protection_tier,
+                ProtectionTier::UserConfirmRequired
+                    | ProtectionTier::ObsoleteTransient
+                    | ProtectionTier::SafeRecoverable
+            );
+
+            if subject_to_git_guard {
+                if let GitWorktreeStatus::Dirty { reason, .. } = git_safety.check_path(path) {
+                    finding.protection_tier = ProtectionTier::StrictlyProtected;
+                    finding.proposed_action = ProposedAction::Ignore;
+                    finding.evidence_explanation.push_str(&format!(
+                        "; Git safety invariant (FR-07): {} — upgraded to StrictlyProtected",
+                        reason
+                    ));
+                    let upgraded_target = FindingTarget::Filesystem(ResourceCandidate {
+                        id: ResourceId::from_path_and_inode(path, *dev, *ino),
+                        location: finding.location.clone(),
+                        category: finding.category,
+                        metadata: finding.metadata.clone(),
+                        ownership: ResourceOwnership {
+                            uid: ctx.current_uid,
+                            gid: ctx.current_uid,
+                            is_current_user: true,
+                        },
+                        associated_agent: Some(finding.target_name.clone()),
+                    });
+                    finding.safety_decision = policy(
+                        &upgraded_target,
+                        finding.protection_tier,
+                        finding.proposed_action,
+                        ctx.current_uid,
+                    );
+                }
+            }
 
             // Apply filter
             if !ctx.filter.matches(finding.target_id) {

@@ -14,7 +14,7 @@ pub mod schedule;
 pub mod settings;
 
 #[cfg(feature = "gtk")]
-pub use activity::build_activity_view;
+pub use activity::{build_activity_view, build_activity_view_interactive, ActivityCallbacks};
 #[cfg(feature = "gtk")]
 pub use agents::build_agents_view;
 #[cfg(feature = "gtk")]
@@ -24,6 +24,6 @@ pub use processes::build_processes_view;
 #[cfg(feature = "gtk")]
 pub use resources::build_resources_view;
 #[cfg(feature = "gtk")]
-pub use schedule::build_schedule_view;
+pub use schedule::{build_schedule_view, build_schedule_view_interactive, ScheduleCallbacks};
 #[cfg(feature = "gtk")]
 pub use settings::build_settings_view;

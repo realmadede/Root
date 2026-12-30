@@ -57,6 +57,132 @@ fn build_nav_row(item: NavigationItem) -> gtk4::ListBoxRow {
     row
 }
 
+/// Helper rebuilding the Activity view with live read-only Mode C controls.
+#[cfg(feature = "gtk")]
+fn populate_activity_container(
+    container: &gtk4::Box,
+    controller: &Rc<RefCell<RootAppController>>,
+    toast_overlay: &adw::ToastOverlay,
+) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
+    let vm_snapshot = controller.borrow().activity_vm.clone();
+
+    let ctrl_toggle = controller.clone();
+    let box_toggle = container.clone();
+    let toast_toggle = toast_overlay.clone();
+
+    let ctrl_clear = controller.clone();
+    let box_clear = container.clone();
+    let toast_clear = toast_overlay.clone();
+
+    let callbacks = ActivityCallbacks {
+        on_toggle_monitoring: Box::new(move |enable| {
+            let msg = {
+                let mut ctrl = ctrl_toggle.borrow_mut();
+                if enable {
+                    match ctrl.activity_vm.start() {
+                        Ok(()) => "Live monitoring started (read-only Mode C)".to_string(),
+                        Err(err) => format!("Cannot start monitoring: {}", err),
+                    }
+                } else {
+                    ctrl.activity_vm.stop();
+                    "Live monitoring stopped".to_string()
+                }
+            };
+            populate_activity_container(&box_toggle, &ctrl_toggle, &toast_toggle);
+            toast_toggle.add_toast(adw::Toast::new(&msg));
+        }),
+        on_clear_events: Box::new(move || {
+            ctrl_clear.borrow_mut().activity_vm.clear_events();
+            populate_activity_container(&box_clear, &ctrl_clear, &toast_clear);
+            toast_clear.add_toast(adw::Toast::new("Activity event buffer cleared"));
+        }),
+    };
+
+    container.append(&build_activity_view_interactive(
+        &vm_snapshot,
+        Some(callbacks),
+    ));
+}
+
+/// Helper rebuilding the Schedule view with live read-only Mode B controls.
+#[cfg(feature = "gtk")]
+fn populate_schedule_container(
+    container: &gtk4::Box,
+    controller: &Rc<RefCell<RootAppController>>,
+    toast_overlay: &adw::ToastOverlay,
+) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
+    let vm_snapshot = controller.borrow().schedule_vm.clone();
+
+    let ctrl_toggle = controller.clone();
+    let box_toggle = container.clone();
+    let toast_toggle = toast_overlay.clone();
+
+    let ctrl_interval = controller.clone();
+    let box_interval = container.clone();
+    let toast_interval = toast_overlay.clone();
+
+    let callbacks = ScheduleCallbacks {
+        on_toggle_schedule: Box::new(move |enable| {
+            let msg = {
+                let mut ctrl = ctrl_toggle.borrow_mut();
+                if enable {
+                    let interval = ctrl.schedule_vm.interval.clone();
+                    let profile = ctrl.schedule_vm.profile;
+                    let mut targets = ctrl.schedule_vm.targets.clone();
+                    if targets.is_empty() {
+                        if let Some(home) = std::env::var_os("HOME") {
+                            targets.push(std::path::PathBuf::from(home));
+                        }
+                    }
+                    let notify = ctrl.schedule_vm.notifications_enabled;
+                    let ac_only = ctrl.schedule_vm.ac_power_only;
+                    match ctrl
+                        .schedule_vm
+                        .authorize_and_enable(interval, profile, targets, notify, ac_only)
+                    {
+                        Ok(_) => "Scheduled inspection enabled (read-only Mode B)".to_string(),
+                        Err(err) => format!("Cannot enable schedule: {}", err),
+                    }
+                } else {
+                    ctrl.schedule_vm.disable();
+                    "Scheduled inspection disabled".to_string()
+                }
+            };
+            populate_schedule_container(&box_toggle, &ctrl_toggle, &toast_toggle);
+            toast_toggle.add_toast(adw::Toast::new(&msg));
+        }),
+        on_interval_changed: Box::new(move |next_interval| {
+            let changed = {
+                let mut ctrl = ctrl_interval.borrow_mut();
+                if ctrl.schedule_vm.interval != next_interval {
+                    ctrl.schedule_vm.interval = next_interval.clone();
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                populate_schedule_container(&box_interval, &ctrl_interval, &toast_interval);
+                let msg = format!("Schedule interval set to {:?}", next_interval);
+                toast_interval.add_toast(adw::Toast::new(&msg));
+            }
+        }),
+    };
+
+    container.append(&build_schedule_view_interactive(
+        &vm_snapshot,
+        Some(callbacks),
+    ));
+}
+
 #[cfg(feature = "gtk")]
 pub fn build_and_present_window(app: &adw::Application) {
     let controller = Rc::new(RefCell::new(RootAppController::new()));
@@ -233,10 +359,10 @@ pub fn build_and_present_window(app: &adw::Application) {
         resources_container.append(&build_resources_view(&ctrl.resources_vm));
         agents_container.append(&build_agents_view(&ctrl.agents_vm));
         processes_container.append(&build_processes_view(&ctrl.processes_vm));
-        activity_container.append(&build_activity_view(&ctrl.activity_vm));
-        schedule_container.append(&build_schedule_view(&ctrl.schedule_vm));
         settings_container.append(&build_settings_view(&ctrl.settings_vm));
     }
+    populate_activity_container(&activity_container, &controller, &toast_overlay);
+    populate_schedule_container(&schedule_container, &controller, &toast_overlay);
 
     view_stack.add_named(
         &overview_container,
@@ -413,12 +539,10 @@ pub fn build_and_present_window(app: &adw::Application) {
                 proc_box.remove(&child);
             }
             proc_box.append(&build_processes_view(&ctrl.processes_vm));
+            drop(ctrl);
 
-            // Refresh schedule
-            while let Some(child) = sched_box.first_child() {
-                sched_box.remove(&child);
-            }
-            sched_box.append(&build_schedule_view(&ctrl.schedule_vm));
+            // Refresh schedule with interactive controls preserved
+            populate_schedule_container(&sched_box, &ctrl_clone, &toast_overlay_clone);
 
             toast_overlay_clone.add_toast(adw::Toast::new("System telemetry refreshed"));
         });

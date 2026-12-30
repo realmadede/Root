@@ -9,7 +9,21 @@ use crate::view_model::ActivityViewModel;
 use root_core::model::MonitorSessionState;
 
 #[cfg(feature = "gtk")]
+pub struct ActivityCallbacks {
+    pub on_toggle_monitoring: Box<dyn Fn(bool)>,
+    pub on_clear_events: Box<dyn Fn()>,
+}
+
+#[cfg(feature = "gtk")]
 pub fn build_activity_view(vm: &ActivityViewModel) -> gtk4::Widget {
+    build_activity_view_interactive(vm, None)
+}
+
+#[cfg(feature = "gtk")]
+pub fn build_activity_view_interactive(
+    vm: &ActivityViewModel,
+    callbacks: Option<ActivityCallbacks>,
+) -> gtk4::Widget {
     let page = adw::PreferencesPage::new();
 
     let header_group = adw::PreferencesGroup::new();
@@ -59,9 +73,49 @@ pub fn build_activity_view(vm: &ActivityViewModel) -> gtk4::Widget {
         header_group.add(&deg_row);
     }
 
+    let controls_row = adw::ActionRow::new();
+    controls_row.set_title("Session Controls");
+    controls_row.set_subtitle(
+        "Start or stop read-only Mode C live monitoring; clear the local event buffer",
+    );
+
+    let btn_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    btn_box.set_valign(gtk4::Align::Center);
+
+    let is_active = vm.is_active();
+    let toggle_btn = gtk4::Button::with_label(if is_active {
+        "Stop Monitoring"
+    } else {
+        "Start Monitoring"
+    });
+    if !is_active {
+        toggle_btn.add_css_class("suggested-action");
+    }
+
+    let clear_btn = gtk4::Button::with_label("Clear Buffer");
+    clear_btn.set_sensitive(!vm.recent_events.is_empty());
+
+    if let Some(cb) = callbacks {
+        let on_toggle = cb.on_toggle_monitoring;
+        toggle_btn.connect_clicked(move |_| {
+            on_toggle(!is_active);
+        });
+        let on_clear = cb.on_clear_events;
+        clear_btn.connect_clicked(move |_| {
+            on_clear();
+        });
+    } else {
+        toggle_btn.set_sensitive(false);
+    }
+
+    btn_box.append(&toggle_btn);
+    btn_box.append(&clear_btn);
+    controls_row.add_suffix(&btn_box);
+    header_group.add(&controls_row);
+
     let cli_row = adw::ActionRow::new();
     cli_row.set_title("CLI Activity Monitoring");
-    cli_row.set_subtitle("Start live monitoring: 'root monitor start' | Watch stream: 'root monitor watch' | Stop: 'root monitor stop'");
+    cli_row.set_subtitle("Foreground terminal monitoring: 'root monitor --memory --processes'");
     header_group.add(&cli_row);
 
     page.add(&header_group);

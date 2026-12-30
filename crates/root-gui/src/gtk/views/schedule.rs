@@ -7,9 +7,25 @@ use libadwaita::prelude::*;
 
 use crate::model::presentation::escape_markup;
 use crate::view_model::ScheduleViewModel;
+#[cfg(feature = "gtk")]
+use root_core::model::ScheduleInterval;
+
+#[cfg(feature = "gtk")]
+pub struct ScheduleCallbacks {
+    pub on_toggle_schedule: Box<dyn Fn(bool)>,
+    pub on_interval_changed: Box<dyn Fn(ScheduleInterval)>,
+}
 
 #[cfg(feature = "gtk")]
 pub fn build_schedule_view(vm: &ScheduleViewModel) -> gtk4::Widget {
+    build_schedule_view_interactive(vm, None)
+}
+
+#[cfg(feature = "gtk")]
+pub fn build_schedule_view_interactive(
+    vm: &ScheduleViewModel,
+    callbacks: Option<ScheduleCallbacks>,
+) -> gtk4::Widget {
     let page = adw::PreferencesPage::new();
 
     let config_group = adw::PreferencesGroup::new();
@@ -58,9 +74,63 @@ pub fn build_schedule_view(vm: &ScheduleViewModel) -> gtk4::Widget {
     );
     config_group.add(&budget_row);
 
+    let controls_row = adw::ActionRow::new();
+    controls_row.set_title("Schedule Controls");
+    controls_row
+        .set_subtitle("Configure periodic read-only inspection interval and explicit opt-in state");
+
+    let ctrl_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    ctrl_box.set_valign(gtk4::Align::Center);
+
+    let interval_dropdown = gtk4::DropDown::from_strings(&["Hourly", "Daily", "Weekly"]);
+    let selected_idx = match vm.interval {
+        ScheduleInterval::Hourly => 0,
+        ScheduleInterval::Daily => 1,
+        ScheduleInterval::Weekly => 2,
+        ScheduleInterval::Custom(_) => 1,
+    };
+    interval_dropdown.set_selected(selected_idx);
+
+    let currently_enabled = vm.enabled;
+    let toggle_btn = gtk4::Button::with_label(if currently_enabled {
+        "Disable Schedule"
+    } else {
+        "Enable Schedule"
+    });
+    if !currently_enabled {
+        toggle_btn.add_css_class("suggested-action");
+    }
+    toggle_btn.set_sensitive(vm.systemd_available);
+
+    if let Some(cb) = callbacks {
+        let on_toggle = cb.on_toggle_schedule;
+        toggle_btn.connect_clicked(move |_| {
+            on_toggle(!currently_enabled);
+        });
+        let on_interval = cb.on_interval_changed;
+        interval_dropdown.connect_selected_notify(move |dd| {
+            let next_interval = match dd.selected() {
+                0 => ScheduleInterval::Hourly,
+                2 => ScheduleInterval::Weekly,
+                _ => ScheduleInterval::Daily,
+            };
+            on_interval(next_interval);
+        });
+    } else {
+        toggle_btn.set_sensitive(false);
+        interval_dropdown.set_sensitive(false);
+    }
+
+    ctrl_box.append(&interval_dropdown);
+    ctrl_box.append(&toggle_btn);
+    controls_row.add_suffix(&ctrl_box);
+    config_group.add(&controls_row);
+
     let cli_row = adw::ActionRow::new();
     cli_row.set_title("CLI Schedule Management");
-    cli_row.set_subtitle("Enable timer: 'root schedule enable' | Disable timer: 'root schedule disable' | Status: 'root schedule status'");
+    cli_row.set_subtitle(&escape_markup(
+        "Enable timer: 'root schedule enable --targets <path>' | Disable: 'root schedule disable' | Status: 'root schedule status'",
+    ));
     config_group.add(&cli_row);
 
     page.add(&config_group);

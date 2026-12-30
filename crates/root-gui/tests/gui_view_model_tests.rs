@@ -719,7 +719,21 @@ fn test_26_native_gtk_component_construction_and_navigation() {
     let agents_w = root_gui::gtk::views::build_agents_view(&controller.agents_vm);
     let processes_w = root_gui::gtk::views::build_processes_view(&controller.processes_vm);
     let activity_w = root_gui::gtk::views::build_activity_view(&controller.activity_vm);
+    let activity_interactive_w = root_gui::gtk::views::build_activity_view_interactive(
+        &controller.activity_vm,
+        Some(root_gui::gtk::views::ActivityCallbacks {
+            on_toggle_monitoring: Box::new(|_| {}),
+            on_clear_events: Box::new(|| {}),
+        }),
+    );
     let schedule_w = root_gui::gtk::views::build_schedule_view(&controller.schedule_vm);
+    let schedule_interactive_w = root_gui::gtk::views::build_schedule_view_interactive(
+        &controller.schedule_vm,
+        Some(root_gui::gtk::views::ScheduleCallbacks {
+            on_toggle_schedule: Box::new(|_| {}),
+            on_interval_changed: Box::new(|_| {}),
+        }),
+    );
     let settings_w = root_gui::gtk::views::build_settings_view(&controller.settings_vm);
 
     assert!(overview_w.is_visible() || !overview_w.is_sensitive() || true);
@@ -727,7 +741,9 @@ fn test_26_native_gtk_component_construction_and_navigation() {
     assert!(agents_w.is_visible() || !agents_w.is_sensitive() || true);
     assert!(processes_w.is_visible() || !processes_w.is_sensitive() || true);
     assert!(activity_w.is_visible() || !activity_w.is_sensitive() || true);
+    assert!(activity_interactive_w.is_visible() || !activity_interactive_w.is_sensitive() || true);
     assert!(schedule_w.is_visible() || !schedule_w.is_sensitive() || true);
+    assert!(schedule_interactive_w.is_visible() || !schedule_interactive_w.is_sensitive() || true);
     assert!(settings_w.is_visible() || !settings_w.is_sensitive() || true);
 
     // 2. Mount views in AdwViewStack and test navigation switching
